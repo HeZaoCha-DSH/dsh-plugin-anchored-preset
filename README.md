@@ -6,7 +6,7 @@ Rust + N-API multi-signal task-anchoring and deadlock-free bootstrap plugin for 
 
 - **Rust decision core (`crates/anchored-core`)**: `#![forbid(unsafe_code)]`, owning event normalization, 8-mode first-turn intent classification, monotonic session FSM (`agentOfficeAnchoredBootstrap`), `visible ∩ inherited` bootstrap catalog selection, index-based prompt planning, and the per-session `Runtime` state table.
 - **N-API bridge (`crates/anchored-napi`)**: exposes `AnchoredRuntime` (ABI v2) with `std::panic::catch_unwind` FFI protection and tolerant object reading.
-- **Thin TypeScript Cordis shell (`src/`)**: exports `name`, `inject`, Schemastery `Config`, and `apply`, forwards host facts (`ctx.tools.getAll`, `ctx.planMode.get`, `ctx.systemPrompt.getSectionOrder`), and executes directives (`agent.ctx.tools.restrict`, `agent.ctx.systemPrompt.suppressRuntimeContext`).
+- **Thin TypeScript Cordis shell (`src/`)**: exports `name`, `inject`, Schemastery `Config`, and `apply`, forwards host facts (`ctx.tools.getAll`, `ctx.planMode.get`, `ctx.systemPrompt.getSectionOrder`), and executes directives (`agent.ctx.get('tools').restrict`, `agent.ctx.get('systemPrompt').suppressRuntimeContext`).
 - **Bundle composition (`cordis.patch.yml`)**: inserts `anchored-tool-bootstrap` into the active DSH profile.
 
 ## Configuration

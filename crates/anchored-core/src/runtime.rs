@@ -42,7 +42,10 @@ pub struct EventOutcome {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct LiveSession {
-    mode: AnchorMode,
+    /// Immutable first-turn classified mode (never overwritten by transient `plan/mode` toggles).
+    base_mode: AnchorMode,
+    /// Currently active mode (`PlanMode` while plan mode is active on Turn 1, else `base_mode`).
+    effective_mode: AnchorMode,
     promoted: bool,
     restricted: bool,
     suppressed: bool,
@@ -75,7 +78,7 @@ impl Runtime {
         &self.config
     }
 
-    /// Prepare or attach a session on `agent/created` or `agent/inbox/claimed`.
+    /// Prepare or attach a session on `agent/created`, `agent/inbox/claimed`, or HMR hydration.
     ///
     /// Idempotent: if `session_id` is already tracked, returns a no-op directive.
     pub fn prepare(
@@ -101,15 +104,15 @@ impl Runtime {
             Some(classify_task(trimmed, self.config.max_classify_bytes))
         });
 
-        let Some(mode) = classified_mode else {
+        let Some(base_mode) = classified_mode else {
             return Directive::default();
         };
 
         let decision = resolve_bootstrap_catalog(&CatalogRequest {
-            mode,
+            mode: base_mode,
             promoted: persisted.promoted,
-            visible_tools: facts.visible_tools.clone(),
-            inherited_tools: facts.inherited_tools.clone(),
+            visible_tools: &facts.visible_tools,
+            inherited_tools: &facts.inherited_tools,
             plan_active: facts.plan_active,
         });
 
@@ -120,7 +123,8 @@ impl Runtime {
         self.sessions.insert(
             session_id.to_owned(),
             LiveSession {
-                mode: decision.effective_mode,
+                base_mode,
+                effective_mode: decision.effective_mode,
                 promoted: persisted.promoted,
                 restricted,
                 suppressed,
@@ -152,18 +156,19 @@ impl Runtime {
         }
 
         let current = SessionAnchorState {
-            mode: Some(session.mode),
+            mode: Some(session.base_mode),
             promoted: session.promoted,
         };
         let Some(next) = fold_event(current, event, &self.config) else {
             return EventOutcome::default();
         };
 
-        if let Some(next_mode) = next.mode {
-            session.mode = next_mode;
-        }
         if next.promoted {
             session.promoted = true;
+            // Once promoted to full catalog, revert transient PlanMode override back to base_mode
+            // if plan mode was only active temporarily, or keep effective_mode stable:
+            // keeping base_mode matches the persisted SessionAnchorState across restarts.
+            session.effective_mode = session.base_mode;
             let was_restricted = session.restricted;
             session.restricted = false;
             let suppress_contexts = if self.config.suppress_optional_contexts && !session.suppressed
@@ -178,7 +183,7 @@ impl Runtime {
                     release_restriction: was_restricted,
                     restrict_allow: None,
                     suppress_contexts,
-                    effective_mode: Some(session.mode),
+                    effective_mode: Some(session.effective_mode),
                     fallback_reason: None,
                 },
                 needs_facts: false,
@@ -199,14 +204,14 @@ impl Runtime {
 
         let was_restricted = session.restricted;
         let decision = resolve_bootstrap_catalog(&CatalogRequest {
-            mode: session.mode,
+            mode: session.base_mode,
             promoted: false,
-            visible_tools: facts.visible_tools.clone(),
-            inherited_tools: facts.inherited_tools.clone(),
+            visible_tools: &facts.visible_tools,
+            inherited_tools: &facts.inherited_tools,
             plan_active: facts.plan_active,
         });
 
-        session.mode = decision.effective_mode;
+        session.effective_mode = decision.effective_mode;
         session.restricted = decision.restrict_allow.is_some();
 
         let suppress_contexts = if self.config.suppress_optional_contexts {
@@ -232,7 +237,7 @@ impl Runtime {
         }
     }
 
-    /// Mark restriction as failed open when `agent.ctx.tools.restrict()` threw.
+    /// Mark restriction as failed open when `agent.ctx.get('tools').restrict()` threw.
     pub fn report_restrict_failed(&mut self, session_id: &str) -> Directive {
         let Some(session) = self.sessions.get_mut(session_id) else {
             return Directive::default();
@@ -275,7 +280,7 @@ impl Runtime {
     ) -> Option<PromptPlan> {
         let session = self.sessions.get(session_id)?;
         plan_prompt(
-            session.mode,
+            session.effective_mode,
             session.promoted,
             session.restricted,
             model_id,
@@ -315,6 +320,7 @@ mod tests {
                 "edit".into(),
                 "write".into(),
                 "web_search".into(),
+                "exit_plan_mode".into(),
             ],
             plan_active: false,
         }
@@ -336,7 +342,6 @@ mod tests {
         assert_eq!(d1.restrict_allow, Some(vec!["pwsh".into(), "read".into()]));
         assert_eq!(d1.suppress_contexts, Some(true));
 
-        // Second prepare is a no-op.
         let d2 = rt.prepare("s1", SessionAnchorState::default(), None, &facts);
         assert_eq!(d2, super::Directive::default());
 
@@ -344,14 +349,13 @@ mod tests {
         assert!(outcome.directive.release_restriction);
         assert!(!outcome.needs_facts);
 
-        // Dispose after promotion only releases suppression if active.
         let d3 = rt.dispose_session("s1");
         assert!(!d3.release_restriction);
         assert_eq!(d3.suppress_contexts, Some(false));
     }
 
     #[test]
-    fn plan_mode_event_requests_facts_and_reevaluates() {
+    fn plan_mode_toggle_on_and_off_restores_original_base_mode() {
         let mut rt = Runtime::new(CoreConfig::default());
         let mut facts = sample_facts();
         let _ = rt.prepare(
@@ -368,10 +372,23 @@ mod tests {
         assert!(ev.needs_facts);
 
         facts.plan_active = true;
-        let d = rt.reevaluate("s2", &facts);
-        assert!(d.release_restriction);
-        assert_eq!(d.effective_mode, Some(AnchorMode::PlanMode));
-        assert_eq!(d.restrict_allow, Some(vec!["pwsh".into(), "read".into()]));
+        let on = rt.reevaluate("s2", &facts);
+        assert!(on.release_restriction);
+        assert_eq!(on.effective_mode, Some(AnchorMode::PlanMode));
+        assert_eq!(
+            on.restrict_allow,
+            Some(vec!["pwsh".into(), "read".into(), "exit_plan_mode".into()])
+        );
+
+        // User runs `/plan off` before Turn 1 finishes -> restores SpecFix!
+        facts.plan_active = false;
+        let off = rt.reevaluate("s2", &facts);
+        assert!(off.release_restriction);
+        assert_eq!(off.effective_mode, Some(AnchorMode::SpecFix));
+        assert_eq!(
+            off.restrict_allow,
+            Some(vec!["pwsh".into(), "read".into(), "edit".into()])
+        );
     }
 
     #[test]
@@ -402,7 +419,7 @@ mod tests {
             let inherited: Vec<String> = (0..rng.usize(0..10))
                 .map(|_| pool[rng.usize(0..pool.len())].to_owned())
                 .collect();
-            let facts = HostFacts {
+            let mut facts = HostFacts {
                 visible_tools: visible.clone(),
                 inherited_tools: inherited.clone(),
                 plan_active: rng.bool(),
@@ -444,6 +461,7 @@ mod tests {
                     promoted = true;
                 }
                 if out.needs_facts {
+                    facts.plan_active = rng.bool();
                     let re = rt.reevaluate(&sid, &facts);
                     if let Some(ref allow) = re.restrict_allow {
                         assert!(!allow.is_empty());

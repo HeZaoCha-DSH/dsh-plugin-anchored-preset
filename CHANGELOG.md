@@ -10,6 +10,8 @@
 ### Fixes & Improvements
 - Fixed `projectionApply` to return `null` when unchanged so the TS shell returns the exact same state reference (`Object.is`).
 - Fixed `tools.restrict({ allow })` to intersect `visibleTools` with `inheritedTools` and omit agent-scoped tools (such as `exit_plan_mode`).
-- Replaced destructive `contexts: []` clearing with `agent.ctx.systemPrompt.suppressRuntimeContext()`.
+- Fixed `agent.ctx` service access to use `agent.ctx.get('tools')` / `agent.ctx.get('systemPrompt')` so un-injected scope fibers created by `createScope` never throw Cordis inject-guard errors.
+- Fixed mid-Turn-1 `plan/mode` re-evaluation to lift the previous allowlist before reading `ctx.tools.getAll(agent)` and preserve immutable `base_mode` across `/plan off` toggles.
+- Replaced destructive `contexts: []` clearing with `suppressRuntimeContext()`, and added mid-turn HMR session hydration during `system-prompt/assemble`.
 - Removed dead `team/mode` and undocumented `agentTeams` branches, and stopped inferring Plan Mode from `exit_plan_mode` presence alone.
 - Added ABI handshake (`abi-mismatch`), `package:check`, Vitest coverage gates, and multi-OS CI workflow.

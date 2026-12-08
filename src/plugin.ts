@@ -55,10 +55,20 @@ function readPlanActive(ctx: Context, agent: Agent): boolean {
   }
 }
 
-function collectFacts(ctx: Context, agent: Agent): HostFacts {
+function collectFacts(ctx: Context, agent: Agent, skipTools = false): HostFacts {
+  if (skipTools) {
+    return { visibleTools: [], inheritedTools: [], planActive: false }
+  }
+  const visibleTools = ctx.tools.getAll(agent).map((tool) => tool.name)
+  let inheritedTools: string[] = []
+  try {
+    inheritedTools = ctx.tools.getAll().map((tool) => tool.name)
+  } catch {
+    inheritedTools = []
+  }
   return {
-    visibleTools: ctx.tools.getAll(agent).map((tool) => tool.name),
-    inheritedTools: ctx.tools.getAll().map((tool) => tool.name),
+    visibleTools,
+    inheritedTools,
     planActive: readPlanActive(ctx, agent),
   }
 }
@@ -91,13 +101,19 @@ function executeDirective(
     entry.restriction = undefined
   }
 
-  if (directive.restrictAllow !== null) {
+  if (directive.restrictAllow !== undefined && directive.restrictAllow !== null) {
     entry ??= { agent }
     handles.set(sessionId, entry)
     entry.restriction?.()
     entry.restriction = undefined
     try {
-      entry.restriction = agent.ctx.tools.restrict({ allow: directive.restrictAllow })
+      // `agent.ctx` is minted by `createScope` whose backing fiber has no `inject` list;
+      // use `agent.ctx.get(...)` so Cordis binds the scope without throwing an inject guard error.
+      const scopedTools = agent.ctx.get('tools')
+      if (scopedTools === undefined) {
+        throw new Error('scoped tools service unavailable')
+      }
+      entry.restriction = scopedTools.restrict({ allow: directive.restrictAllow })
     } catch {
       warn(ctx, 'anchored-preset: unable to restrict Turn-1 tools; falling back to full catalog')
       const rollback = rt.reportRestrictFailed(sessionId)
@@ -112,7 +128,10 @@ function executeDirective(
   if (directive.suppressContexts === true) {
     entry ??= { agent }
     handles.set(sessionId, entry)
-    entry.suppression ??= agent.ctx.systemPrompt.suppressRuntimeContext()
+    const scopedPrompt = agent.ctx.get('systemPrompt')
+    if (scopedPrompt !== undefined) {
+      entry.suppression ??= scopedPrompt.suppressRuntimeContext()
+    }
   } else if (directive.suppressContexts === false && entry !== undefined) {
     entry.suppression?.()
     entry.suppression = undefined
@@ -161,18 +180,19 @@ export async function applyWithRuntime(
     const existing = handles.get(agent.session.id)
     if (existing !== undefined) {
       existing.agent = agent
+      return
     }
     const persisted = history.stateOf(agent.session)
-    const facts = collectFacts(ctx, agent)
+    if (persisted.mode === null && claimed === undefined) return
+
+    const facts = collectFacts(ctx, agent, persisted.promoted)
     const directive = rt.prepare(agent.session.id, persisted, claimed ?? null, facts)
     if (
-      directive.effectiveMode !== null ||
-      directive.restrictAllow !== null ||
-      directive.suppressContexts !== null
+      (directive.effectiveMode !== undefined && directive.effectiveMode !== null) ||
+      (directive.restrictAllow !== undefined && directive.restrictAllow !== null) ||
+      (directive.suppressContexts !== undefined && directive.suppressContexts !== null)
     ) {
-      if (!handles.has(agent.session.id)) {
-        handles.set(agent.session.id, { agent })
-      }
+      handles.set(agent.session.id, { agent })
       executeDirective(ctx, rt, handles, agent, directive)
     }
   }
@@ -195,6 +215,10 @@ export async function applyWithRuntime(
         const outcome = rt.onSessionEvent(session.id, event)
         executeDirective(ctx, rt, handles, entry.agent, outcome.directive)
         if (outcome.needsFacts) {
+          // Lift our own Turn-1 restriction before reading `getAll(agent)` so the new
+          // mode's candidate tools are not masked by the previous mode's allowlist.
+          entry.restriction?.()
+          entry.restriction = undefined
           const directive = rt.reevaluate(session.id, collectFacts(ctx, entry.agent))
           executeDirective(ctx, rt, handles, entry.agent, directive)
         }
@@ -219,6 +243,10 @@ export async function applyWithRuntime(
     const assembled = await next()
     const agent = context.agent
     if (agent === undefined) return assembled
+
+    if (!handles.has(agent.session.id)) {
+      guard('assemble/hydrate', () => prepare(agent))
+    }
 
     const modelId = context.modelSelection?.model ?? agent.options.model
     const plan = rt.assemblePrompt(agent.session.id, modelId, assembled.sections)

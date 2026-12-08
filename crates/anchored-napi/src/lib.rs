@@ -24,7 +24,7 @@ pub const ABI_VERSION: u32 = 2;
 /// Durable projection state exchanged with `ctx.sessionProjections`.
 #[napi(object)]
 pub struct ProjectionState {
-    pub mode: Option<String>,
+    pub mode: Either<String, Null>,
     pub promoted: bool,
 }
 
@@ -95,8 +95,12 @@ impl From<HostFacts> for CoreHostFacts {
 
 impl From<ProjectionState> for SessionAnchorState {
     fn from(s: ProjectionState) -> Self {
+        let mode_str = match s.mode {
+            Either::A(ref m) => Some(m.as_str()),
+            Either::B(_) => None,
+        };
         Self {
-            mode: s.mode.as_deref().and_then(AnchorMode::parse),
+            mode: mode_str.and_then(AnchorMode::parse),
             promoted: s.promoted,
         }
     }
@@ -105,7 +109,10 @@ impl From<ProjectionState> for SessionAnchorState {
 impl From<SessionAnchorState> for ProjectionState {
     fn from(s: SessionAnchorState) -> Self {
         Self {
-            mode: s.mode.map(|m| m.as_str().to_owned()),
+            mode: match s.mode {
+                Some(m) => Either::A(m.as_str().to_owned()),
+                None => Either::B(Null),
+            },
             promoted: s.promoted,
         }
     }

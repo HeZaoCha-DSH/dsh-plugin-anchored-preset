@@ -12,11 +12,10 @@ const root = fileURLToPath(new URL('..', import.meta.url))
 const requireNative = process.argv.includes('--require-native')
 const platformArch = `${process.platform}-${process.arch}`
 
-const pnpmCmd = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm'
-const result = spawnSync(pnpmCmd, ['pack', '--dry-run'], {
+const result = spawnSync('pnpm pack --dry-run', {
   cwd: root,
   encoding: 'utf8',
-  shell: process.platform === 'win32',
+  shell: true,
 })
 
 if (result.error !== undefined) {

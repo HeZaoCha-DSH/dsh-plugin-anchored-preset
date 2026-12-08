@@ -18,6 +18,7 @@ export interface MockHostOptions {
   agentScopedTools?: string[]
   planActive?: boolean
   throwOnRestrict?: boolean
+  throwOnUnscopedGetAll?: boolean
 }
 
 export interface MockHost {
@@ -25,7 +26,9 @@ export interface MockHost {
   activeRestrictions: Map<string, readonly string[] | undefined>
   activeSuppressions: Map<string, number>
   warnings: string[]
+  getAllCalls: () => number
   projectionCount: () => number
+  seedProjectionState(sessionId: string, state: ProjectionState): void
   setPlanActive(active: boolean): void
   createAgent(sessionId: string, model?: string): Agent
   triggerCreated(agent: Agent): void
@@ -41,7 +44,9 @@ export interface MockHost {
 }
 
 export function createMockHost(options: MockHostOptions = {}): MockHost {
-  const inheritedTools = options.inheritedTools ?? [
+  // Mirrors real `dsh-plan-mode`: `exit_plan_mode` is a global `AgentToolRegistry` inclusion
+  // (present in unscoped `getAll()`, disclosed per-agent once plan mode is active/entered).
+  const baseInherited = options.inheritedTools ?? [
     'pwsh',
     'read',
     'write',
@@ -60,9 +65,12 @@ export function createMockHost(options: MockHostOptions = {}): MockHost {
     'ralph',
     'ask_user_question',
     'todo_write',
+    'exit_plan_mode',
   ]
-  const agentScopedTools = options.agentScopedTools ?? ['exit_plan_mode']
+  const agentScopedTools = options.agentScopedTools ?? []
   let planActive = options.planActive ?? false
+  let planEntered = planActive
+  let totalGetAllCalls = 0
 
   const activeRestrictions = new Map<string, readonly string[] | undefined>()
   const activeSuppressions = new Map<string, number>()
@@ -89,8 +97,21 @@ export function createMockHost(options: MockHostOptions = {}): MockHost {
   const ctx = {
     tools: {
       getAll(scope?: Agent) {
-        const names = scope !== undefined ? [...inheritedTools, ...agentScopedTools] : inheritedTools
-        return names.map((name) => ({ name }))
+        totalGetAllCalls += 1
+        if (scope === undefined) {
+          if (options.throwOnUnscopedGetAll) {
+            throw new Error('ToolRegistryUnavailableError')
+          }
+          return baseInherited.map((name) => ({ name }))
+        }
+        const restriction = activeRestrictions.get(scope.session.id)
+        const inheritedForAgent = baseInherited.filter((name) => {
+          if (name === 'exit_plan_mode' && !planActive && !planEntered) return false
+          if (restriction !== undefined && !restriction.includes(name)) return false
+          return true
+        })
+        const merged = [...new Set([...inheritedForAgent, ...agentScopedTools])]
+        return merged.map((name) => ({ name }))
       },
     },
     systemPrompt: {
@@ -162,45 +183,60 @@ export function createMockHost(options: MockHostOptions = {}): MockHost {
   } as unknown as Context
 
   function createAgent(sessionId: string, model = 'deepseek-v3.2'): Agent {
+    const scopedTools = {
+      restrict(filter: { allow?: readonly string[] }) {
+        if (options.throwOnRestrict) {
+          throw new Error('forced restrict failure')
+        }
+        const allow = filter.allow ?? []
+        if (allow.length === 0) {
+          throw new Error('empty tool restriction')
+        }
+        for (const name of allow) {
+          if (name === 'run_code' || !baseInherited.includes(name)) {
+            throw new Error(`tool "${name}" is not inherited`)
+          }
+        }
+        activeRestrictions.set(sessionId, allow)
+        return () => {
+          activeRestrictions.delete(sessionId)
+        }
+      },
+    }
+    const scopedPrompt = {
+      suppressRuntimeContext() {
+        activeSuppressions.set(sessionId, (activeSuppressions.get(sessionId) ?? 0) + 1)
+        let released = false
+        return () => {
+          if (released) return
+          released = true
+          const next = (activeSuppressions.get(sessionId) ?? 1) - 1
+          if (next <= 0) activeSuppressions.delete(sessionId)
+          else activeSuppressions.set(sessionId, next)
+        }
+      },
+    }
+
+    // Mirrors real Cordis `createScope`: direct property access without `inject` throws!
+    const agentCtx = {
+      get(serviceName: string) {
+        if (serviceName === 'tools') return scopedTools
+        if (serviceName === 'systemPrompt') return scopedPrompt
+        return undefined
+      },
+      get tools(): never {
+        throw new Error('cannot get property "tools" without inject')
+      },
+      get systemPrompt(): never {
+        throw new Error('cannot get property "systemPrompt" without inject')
+      },
+    }
+
     return {
       id: sessionId,
       options: { model },
       session: { id: sessionId } as Session,
-      ctx: {
-        tools: {
-          restrict(filter: { allow?: readonly string[] }) {
-            if (options.throwOnRestrict) {
-              throw new Error('forced restrict failure')
-            }
-            const allow = filter.allow ?? []
-            if (allow.length === 0) {
-              throw new Error('empty tool restriction')
-            }
-            for (const name of allow) {
-              if (name === 'run_code' || !inheritedTools.includes(name)) {
-                throw new Error(`tool "${name}" is not inherited`)
-              }
-            }
-            activeRestrictions.set(sessionId, allow)
-            return () => {
-              activeRestrictions.delete(sessionId)
-            }
-          },
-        },
-        systemPrompt: {
-          suppressRuntimeContext() {
-            activeSuppressions.set(sessionId, (activeSuppressions.get(sessionId) ?? 0) + 1)
-            let released = false
-            return () => {
-              if (released) return
-              released = true
-              const next = (activeSuppressions.get(sessionId) ?? 1) - 1
-              if (next <= 0) activeSuppressions.delete(sessionId)
-              else activeSuppressions.set(sessionId, next)
-            }
-          },
-        },
-      },
+      ctx: agentCtx,
     } as unknown as Agent
   }
 
@@ -209,9 +245,14 @@ export function createMockHost(options: MockHostOptions = {}): MockHost {
     activeRestrictions,
     activeSuppressions,
     warnings,
+    getAllCalls: () => totalGetAllCalls,
     projectionCount: () => registeredProjections,
+    seedProjectionState(sessionId: string, state: ProjectionState) {
+      projectionStates.set(sessionId, state)
+    },
     setPlanActive(active: boolean) {
       planActive = active
+      if (active) planEntered = true
     },
     createAgent,
     triggerCreated(agent: Agent) {

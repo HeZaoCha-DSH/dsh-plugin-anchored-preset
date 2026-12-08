@@ -4,21 +4,28 @@ import { Config, apply, applyWithRuntime } from '../../src/index.js'
 import { createMockHost, makeSection } from '../helpers/mock-host.js'
 
 describe('anchored-preset TS shell', () => {
-  it('eliminates Turn-2+ deadlock when Turn 1 ends without tool calls and preserves section identity', async () => {
+  it('eliminates Turn-2+ deadlock, avoids redundant getAll calls on later turns, and preserves section identity', async () => {
     const host = createMockHost()
     await apply(host.ctx, Config())
     const agent = host.createAgent('session-qa')
 
+    // Blank agent/created must not call tools.getAll at all.
     host.triggerCreated(agent)
+    expect(host.getAllCalls()).toBe(0)
     expect(host.activeRestrictions.has('session-qa')).toBe(false)
 
     host.claimMessage(agent, '你好，今天能做什么？')
+    expect(host.getAllCalls()).toBe(2)
     expect(host.activeRestrictions.get('session-qa')).toEqual(['pwsh', 'read'])
     expect(host.activeSuppressions.get('session-qa')).toBe(1)
 
     host.emitSessionEvent(agent.session, { type: 'turn/end' } as unknown as SessionEvent)
     expect(host.activeRestrictions.has('session-qa')).toBe(false)
     expect(host.activeSuppressions.get('session-qa')).toBe(1)
+
+    // Turn 2 message claim must short-circuit without calling tools.getAll again.
+    host.claimMessage(agent, '帮我写个脚本')
+    expect(host.getAllCalls()).toBe(2)
 
     const idSection = makeSection('harness:identity', -1000, 'DeepSeek Harness')
     const personaOrig = makeSection('deployment:persona-prefix', 0, 'Default persona')
@@ -37,7 +44,6 @@ describe('anchored-preset TS shell', () => {
       'harness:identity',
       'tool:web_search',
     ])
-    // Native PromptPlan returns indices so original section objects (and replacement/order) are preserved verbatim.
     expect(assembled.sections[1]).toBe(idSection)
     expect(assembled.sections[2]).toBe(webSection)
     expect(assembled.contexts).toHaveLength(1)
@@ -47,24 +53,23 @@ describe('anchored-preset TS shell', () => {
     host.disposePlugin()
   })
 
-  it('ignores exit_plan_mode when planActive is false and omits agent-scoped tools from restrict({allow})', async () => {
+  it('toggles Plan Mode on and off during Turn 1 without masking candidate tools or losing base_mode', async () => {
     const host = createMockHost({
       planActive: false,
-      agentScopedTools: ['exit_plan_mode'],
+      agentScopedTools: ['agent_local_helper'],
     })
     await apply(host.ctx, Config())
     const agent = host.createAgent('session-plan')
 
-    // Even with exit_plan_mode visible on the agent, planActive=false keeps ReactBuild.
-    host.claimMessage(agent, '从零开发一个新的贪吃蛇网页小游戏')
-    expect(host.activeRestrictions.get('session-plan')).toEqual(['pwsh', 'read', 'write'])
+    host.claimMessage(agent, '修复登录接口的 500 报错')
+    expect(host.activeRestrictions.get('session-plan')).toEqual(['pwsh', 'read', 'edit'])
 
-    // Plan mode turns on dynamically before Turn 1 finishes -> reevaluates without throwing on agent-scoped exit_plan_mode.
+    // Entering plan mode mid-Turn-1 lifts the old SpecFix mask first so glob/grep/ask_user_question/exit_plan_mode are discovered.
     host.setPlanActive(true)
     host.emitSessionEvent(agent.session, { type: 'plan/mode' } as unknown as SessionEvent)
-    const allow = host.activeRestrictions.get('session-plan')
-    expect(allow).toEqual(['pwsh', 'read', 'glob', 'grep', 'ask_user_question'])
-    expect(allow).not.toContain('exit_plan_mode')
+    const planAllow = host.activeRestrictions.get('session-plan')
+    expect(planAllow).toEqual(['pwsh', 'read', 'glob', 'grep', 'ask_user_question', 'exit_plan_mode'])
+    expect(planAllow).not.toContain('agent_local_helper')
 
     const turn1Prompt = await host.assemblePrompt(agent, {
       sections: [
@@ -83,34 +88,63 @@ describe('anchored-preset TS shell', () => {
       'ptc:only',
       'output:schema',
     ])
+
+    // Leaving plan mode (`/plan off`) while still in Turn 1 restores the original SpecFix allowlist!
+    host.setPlanActive(false)
+    host.emitSessionEvent(agent.session, { type: 'plan/mode' } as unknown as SessionEvent)
+    expect(host.activeRestrictions.get('session-plan')).toEqual(['pwsh', 'read', 'edit'])
+
     host.disposePlugin()
   })
 
-  it('fails open, rolls back suppression, and leaves prompt untouched when restrict() throws', async () => {
-    const host = createMockHost({ throwOnRestrict: true })
+  it('hydrates an already-running session during system-prompt/assemble after HMR reload', async () => {
+    const host = createMockHost()
+    host.seedProjectionState('session-mid-turn', { mode: 'react', promoted: true })
     await apply(host.ctx, Config())
-    const agent = host.createAgent('session-fail-open')
 
-    host.claimMessage(agent, '修复登录报错')
-    expect(host.activeRestrictions.has('session-fail-open')).toBe(false)
-    expect(host.activeSuppressions.has('session-fail-open')).toBe(false)
-    expect(host.warnings.some((w) => w.includes('unable to restrict Turn-1 tools'))).toBe(true)
-
-    const orig = [
-      makeSection('deployment:persona-prefix', 0, 'Default'),
-      makeSection('tool:edit', 1300, 'Edit tool'),
-    ]
+    const agent = host.createAgent('session-mid-turn')
     const assembled = await host.assemblePrompt(agent, {
-      sections: orig,
+      sections: [
+        makeSection('deployment:persona-prefix', 0, 'Default persona'),
+        makeSection('tool:write', 1200, 'Write guidance'),
+      ],
       contexts: [],
       variables: {},
     })
-    expect(assembled.sections).toBe(orig)
+    expect(assembled.sections.map((s) => s.name)).toEqual(['anchored-persona', 'tool:write'])
+    expect(assembled.sections[0]?.text).toContain('hands-on software engineer')
+    // Promoted hydration skips tools.getAll completely.
+    expect(host.getAllCalls()).toBe(0)
     host.disposePlugin()
+  })
+
+  it('fails open, rolls back suppression, and leaves prompt untouched when restrict() throws or unscoped root is absent', async () => {
+    for (const opts of [{ throwOnRestrict: true }, { throwOnUnscopedGetAll: true }]) {
+      const host = createMockHost(opts)
+      await apply(host.ctx, Config())
+      const agent = host.createAgent('session-fail-open')
+
+      host.claimMessage(agent, '修复登录报错')
+      expect(host.activeRestrictions.has('session-fail-open')).toBe(false)
+      expect(host.activeSuppressions.has('session-fail-open')).toBe(false)
+
+      const orig = [
+        makeSection('deployment:persona-prefix', 0, 'Default'),
+        makeSection('tool:edit', 1300, 'Edit tool'),
+      ]
+      const assembled = await host.assemblePrompt(agent, {
+        sections: orig,
+        contexts: [],
+        variables: {},
+      })
+      expect(assembled.sections).toBe(orig)
+      host.disposePlugin()
+    }
   })
 
   it('never throws inside serial agent/created listener even if runtime throws', async () => {
     const host = createMockHost()
+    host.seedProjectionState('session-safe', { mode: 'spec', promoted: false })
     const brokenRuntime = {
       abiVersion: () => 2,
       coreVersion: () => '0.2.0',
@@ -122,36 +156,12 @@ describe('anchored-preset TS shell', () => {
         throw new Error('synthetic prepare boom')
       },
       onSessionEvent: () => ({
-        directive: {
-          releaseRestriction: false,
-          restrictAllow: null,
-          suppressContexts: null,
-          effectiveMode: null,
-          fallbackReason: null,
-        },
+        directive: { releaseRestriction: false },
         needsFacts: false,
       }),
-      reevaluate: () => ({
-        releaseRestriction: false,
-        restrictAllow: null,
-        suppressContexts: null,
-        effectiveMode: null,
-        fallbackReason: null,
-      }),
-      reportRestrictFailed: () => ({
-        releaseRestriction: false,
-        restrictAllow: null,
-        suppressContexts: null,
-        effectiveMode: null,
-        fallbackReason: null,
-      }),
-      disposeSession: () => ({
-        releaseRestriction: false,
-        restrictAllow: null,
-        suppressContexts: null,
-        effectiveMode: null,
-        fallbackReason: null,
-      }),
+      reevaluate: () => ({ releaseRestriction: false }),
+      reportRestrictFailed: () => ({ releaseRestriction: false }),
+      disposeSession: () => ({ releaseRestriction: false }),
       assemblePrompt: () => null,
       dispose: () => {},
     }

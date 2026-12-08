@@ -39,10 +39,10 @@ export interface HostFacts {
 
 export interface Directive {
   readonly releaseRestriction: boolean
-  readonly restrictAllow: string[] | null
-  readonly suppressContexts: boolean | null
-  readonly effectiveMode: AnchorMode | null
-  readonly fallbackReason: string | null
+  readonly restrictAllow?: string[] | null
+  readonly suppressContexts?: boolean | null
+  readonly effectiveMode?: AnchorMode | null
+  readonly fallbackReason?: string | null
 }
 
 export interface EventOutcome {
