@@ -1,10 +1,40 @@
 # @harnessagent/anchored-preset
 
-Rust + N-API multi-signal task-anchoring and deadlock-free bootstrap plugin for DeepSeek Harness (`anchored-standard`).
+Rust + N-API multi-signal task-anchoring and deadlock-free bootstrap plugin for DeepSeek Harness (`>=0.2.3-alpha.4 <0.3`).
 
-## Highlights
+## Architecture
 
-- **Multi-signal first-turn classifier (`crates/anchored-core`)**: classifies the first real user prompt into 8 capability-aware anchors (`spec`, `react`, `plan`, `web_research`, `office_doc`, `orchestration`, `interactive_ops`, `weak`) with ASCII word-boundary safety and multi-byte UTF-8 boundary protection.
-- **Deadlock-free session FSM**: promotes to the full preset catalog monotonically on the first durable `tool/call`, `tool/ptc-dispatch-start`, **or** `turn/end` (eliminating the Turn-2+ tool starvation deadlock after conversational Turn-1 openings).
-- **Guardrail-preserving prompt & catalog projection**: retains `plan:policy`, `plan:status`, `team:policy`, `exit_plan_mode`, `ask_user_question`, and `team_task_*` even during Turn-1 anchoring, and fails open whenever mandatory tools are absent.
-- **Zero-drift composition**: attaches as a single row (`anchored-tool-bootstrap`) inside a preset derived dynamically from the host's live `standard` preset rather than maintaining a frozen copy of `standard.patch.yml`.
+- **Rust decision core (`crates/anchored-core`)**: `#![forbid(unsafe_code)]`, owning event normalization, 8-mode first-turn intent classification, monotonic session FSM (`agentOfficeAnchoredBootstrap`), `visible ∩ inherited` bootstrap catalog selection, index-based prompt planning, and the per-session `Runtime` state table.
+- **N-API bridge (`crates/anchored-napi`)**: exposes `AnchoredRuntime` (ABI v2) with `std::panic::catch_unwind` FFI protection and tolerant object reading.
+- **Thin TypeScript Cordis shell (`src/`)**: exports `name`, `inject`, Schemastery `Config`, and `apply`, forwards host facts (`ctx.tools.getAll`, `ctx.planMode.get`, `ctx.systemPrompt.getSectionOrder`), and executes directives (`agent.ctx.tools.restrict`, `agent.ctx.systemPrompt.suppressRuntimeContext`).
+- **Bundle composition (`cordis.patch.yml`)**: inserts `anchored-tool-bootstrap` into the active DSH profile.
+
+## Configuration
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `promoteOnTurnEnd` | `boolean` | `true` | Promote to full tool catalog on `turn/end` even if Turn 1 executed zero tool calls. |
+| `preserveGuardrailSections` | `boolean` | `true` | Retain `plan:*`, `team:*`, PTC, structured-output, `complete`, `replacement`, and `retire` sections on Turn 1. |
+| `clearOptionalContexts` | `boolean` | `true` | Suppress optional runtime contexts via `suppressRuntimeContext()` once anchored (required contexts stay intact). |
+| `maxClassifyBytes` | `number` | `32768` | Maximum UTF-8 prefix bytes inspected from the first user message (`256..=1048576`). |
+
+## Build & Verify
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+pnpm install --frozen-lockfile
+pnpm build
+pnpm typecheck
+pnpm lint
+pnpm exec vitest run --coverage
+pnpm package:check -- --require-native
+```
+
+## Install into a DSH Profile
+
+```sh
+dsh plugin --profile <name> add link:/path/to/plugins/anchored-preset
+dsh --profile <name> --dump-config
+```
