@@ -44,8 +44,6 @@ pub struct EventOutcome {
 struct LiveSession {
     /// Immutable first-turn classified mode (never overwritten by transient `plan/mode` toggles).
     base_mode: AnchorMode,
-    /// Currently active mode (`PlanMode` while plan mode is active on Turn 1, else `base_mode`).
-    effective_mode: AnchorMode,
     promoted: bool,
     restricted: bool,
     suppressed: bool,
@@ -124,7 +122,6 @@ impl Runtime {
             session_id.to_owned(),
             LiveSession {
                 base_mode,
-                effective_mode: decision.effective_mode,
                 promoted: persisted.promoted,
                 restricted,
                 suppressed,
@@ -165,10 +162,6 @@ impl Runtime {
 
         if next.promoted {
             session.promoted = true;
-            // Once promoted to full catalog, revert transient PlanMode override back to base_mode
-            // if plan mode was only active temporarily, or keep effective_mode stable:
-            // keeping base_mode matches the persisted SessionAnchorState across restarts.
-            session.effective_mode = session.base_mode;
             let was_restricted = session.restricted;
             session.restricted = false;
             let suppress_contexts = if self.config.suppress_optional_contexts && !session.suppressed
@@ -183,7 +176,7 @@ impl Runtime {
                     release_restriction: was_restricted,
                     restrict_allow: None,
                     suppress_contexts,
-                    effective_mode: Some(session.effective_mode),
+                    effective_mode: Some(session.base_mode),
                     fallback_reason: None,
                 },
                 needs_facts: false,
@@ -211,7 +204,6 @@ impl Runtime {
             plan_active: facts.plan_active,
         });
 
-        session.effective_mode = decision.effective_mode;
         session.restricted = decision.restrict_allow.is_some();
 
         let suppress_contexts = if self.config.suppress_optional_contexts {
@@ -272,15 +264,24 @@ impl Runtime {
     }
 
     /// Compute the prompt transformation plan for `system-prompt/assemble`.
+    ///
+    /// Uses live `plan_active` so an active Plan Mode keeps `AnchorMode::PlanMode`
+    /// persona across Turn 1 -> Turn 2+ promotion without KV-cache flips.
     pub fn assemble(
         &self,
         session_id: &str,
         model_id: Option<&str>,
+        plan_active: bool,
         sections: &[SectionView],
     ) -> Option<PromptPlan> {
         let session = self.sessions.get(session_id)?;
+        let active_mode = if plan_active {
+            AnchorMode::PlanMode
+        } else {
+            session.base_mode
+        };
         plan_prompt(
-            session.effective_mode,
+            active_mode,
             session.promoted,
             session.restricted,
             model_id,

@@ -141,6 +141,8 @@ describe('anchored_core.node native contract', () => {
       preserveGuardrailSections: true,
       clearOptionalContexts: true,
       maxClassifyBytes: 32_768,
+      skipSubagents: true,
+      targetPresets: ['standard'],
     })
     expect(() => Config({ maxClassifyBytes: 16 } as ReturnType<typeof Config>)).toThrow()
   })

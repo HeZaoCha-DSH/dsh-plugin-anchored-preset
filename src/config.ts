@@ -20,6 +20,10 @@ export interface Config {
   clearOptionalContexts: boolean
   /** Maximum UTF-8 bytes inspected from the first user prompt during classification. */
   maxClassifyBytes: number
+  /** Skip subagent child sessions (`header.origin === 'subagent'`). */
+  skipSubagents: boolean
+  /** Preset IDs to anchor when `agentPresets` is active; empty array anchors all non-PTC presets. */
+  targetPresets: string[]
 }
 
 export const Config: Schema<Config> = Schema.object({
@@ -37,6 +41,12 @@ export const Config: Schema<Config> = Schema.object({
     .max(MAX_MAX_CLASSIFY_BYTES)
     .default(DEFAULT_MAX_CLASSIFY_BYTES)
     .description('Maximum UTF-8 prefix bytes inspected from the first user message during classification.'),
+  skipSubagents: Schema.boolean()
+    .default(true)
+    .description('Skip subagent child sessions (header.origin === "subagent") so delegated personas and toolsets stay untouched.'),
+  targetPresets: Schema.array(Schema.string())
+    .default(['standard'])
+    .description('Preset IDs to anchor when agentPresets is active; empty array anchors all non-PTC presets.'),
 })
 
 /** Exact JSON contract consumed by Rust `CoreConfig::from_json` (v2). */

@@ -1,16 +1,45 @@
 #!/usr/bin/env node
 /**
- * Verify the publishable package contents via `pnpm pack --dry-run`.
+ * Verify the publishable package contents via `pnpm pack --dry-run`
+ * and validate DSH display metadata (`locale/*.json` + `icon.svg`).
  *
  * Options:
- *   --require-native  fail if native/<platform>-<arch>/anchored_core.node is missing from the tarball
+ *   --require-native                   fail if current platform's anchored_core.node is missing
+ *   --require-platforms a,b,c          fail if any listed <platform>-<arch> addon is missing
  */
 import { spawnSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const requireNative = process.argv.includes('--require-native')
-const platformArch = `${process.platform}-${process.arch}`
+const platformsFlagIdx = process.argv.indexOf('--require-platforms')
+const requiredPlatforms =
+  platformsFlagIdx >= 0 && process.argv[platformsFlagIdx + 1]
+    ? process.argv[platformsFlagIdx + 1].split(',').map((s) => s.trim()).filter(Boolean)
+    : []
+if (requireNative) {
+  const current = `${process.platform}-${process.arch}`
+  if (!requiredPlatforms.includes(current)) requiredPlatforms.push(current)
+}
+
+for (const localeFile of ['locale/en.json', 'locale/zh.json']) {
+  const parsed = JSON.parse(readFileSync(join(root, localeFile), 'utf8'))
+  const meta = parsed?.meta
+  if (!meta || typeof meta.title !== 'string' || meta.title.trim().length === 0) {
+    console.error(`package:check failed: ${localeFile} must define non-empty meta.title`)
+    process.exit(1)
+  }
+  if (typeof meta.description !== 'string' || meta.description.trim().length === 0) {
+    console.error(`package:check failed: ${localeFile} must define non-empty meta.description`)
+    process.exit(1)
+  }
+  if ('name' in meta) {
+    console.error(`package:check failed: ${localeFile} must use meta.title instead of meta.name`)
+    process.exit(1)
+  }
+}
 
 const result = spawnSync('pnpm pack --dry-run', {
   cwd: root,
@@ -41,11 +70,10 @@ const requiredEntries = [
   'cordis.patch.yml',
   'locale/en.json',
   'locale/zh.json',
+  'icon.svg',
   'package.json',
+  ...requiredPlatforms.map((plat) => `native/${plat}/anchored_core.node`),
 ]
-if (requireNative) {
-  requiredEntries.push(`native/${platformArch}/anchored_core.node`)
-}
 
 for (const entry of requiredEntries) {
   if (!hasEntry(entry)) {

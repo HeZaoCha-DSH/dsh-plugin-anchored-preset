@@ -191,15 +191,90 @@ describe('anchored-preset real Cordis + DSH 0.2.3-alpha.4 integration', () => {
     expect(root.tools.getAll(agent).map((t) => t.name)).toContain('write')
     expect(root.tools.getAll(agent).map((t) => t.name)).toContain('edit')
 
-    // Turn 2 prompt assembly: real SystemPrompt sorts `harness:identity` (-1000) ahead of `anchored-persona` (0)!
+    // Turn 2 prompt assembly: while PlanMode stays active, persona stays PlanMode (no KV-cache flip!).
     const turn2 = await root.systemPrompt.assemble({
       scope: agent,
       agent,
     } as Parameters<typeof root.systemPrompt.assemble>[0])
     expect(turn2.sections[0]?.name).toBe('harness:identity')
     expect(turn2.sections[1]?.name).toBe('anchored-persona')
+    expect(turn2.sections[1]?.text).toContain('principal software architect')
 
     await pluginFiber.dispose()
     await scopeHandle.dispose()
+  })
+
+  it('handles hybrid PTC-global + preset-Native topology, skips subagents/non-target presets, and cleans up via agent.ctx.effect', async () => {
+    const createScope = await loadCreateScope()
+    const root = new Context()
+
+    root.plugin(SessionProjectionRegistry)
+    root.plugin(SystemPrompt)
+    root.plugin(ToolsService)
+    await new Promise((resolve) => setTimeout(resolve, 30))
+
+    // Global root is a PTC-like root exposing only `run_code`.
+    const globalPtcRoot = new NativeToolRegistry()
+    root.tools.setRoot(globalPtcRoot)
+
+    // Preset scope mounts a NativeToolRegistry + tools (like a `standard` preset).
+    const presetIdentity = { id: 'preset:standard' }
+    const presetScope = createScope(root, presetIdentity)
+    const presetNativeRoot = new NativeToolRegistry()
+    const presetTools = presetScope.ctx.get('tools')!
+    presetTools.setRoot(presetNativeRoot)
+    for (const toolName of ['pwsh', 'read', 'edit', 'write']) {
+      presetTools.register(makeDummyTool(toolName))
+    }
+
+    const pluginFiber = root.plugin(AnchoredPreset, AnchoredPreset.Config())
+    await new Promise((resolve) => setTimeout(resolve, 30))
+
+    // 1. Subagent child session under preset -> skipped!
+    const subSession = makeFakeSession('sub-1')
+    ;(subSession as unknown as { header: { origin: string } }).header.origin = 'subagent'
+    const subId = { id: 'sub-1' }
+    const subScope = (createScope as unknown as (c: Context, k: object, o?: { parent?: object }) => { ctx: Context; dispose: () => Promise<void> })(
+      root,
+      subId,
+      { parent: presetIdentity },
+    )
+    const subAgent = Object.assign(subId, {
+      options: { model: 'deepseek-v3.2' },
+      session: subSession,
+      ctx: subScope.ctx,
+    }) as unknown as Agent
+    ;(root as unknown as { emit: (ev: string, p: unknown) => void }).emit('agent/inbox/claimed', {
+      agent: subAgent,
+      message: { source: { kind: 'user' }, content: [{ type: 'text', text: '修复报错' }] },
+      turn: 1,
+    })
+    expect(root.tools.getAll(subAgent).map((t) => t.name).sort()).toEqual(['edit', 'pwsh', 'read', 'write'])
+
+    // 2. Normal user session under preset -> resolves inherited tools from `presetIdentity` via `scopeParentOf(agent)`!
+    const mainSession = makeFakeSession('main-1')
+    const mainId = { id: 'main-1' }
+    const mainScope = (createScope as unknown as (c: Context, k: object, o?: { parent?: object }) => { ctx: Context; dispose: () => Promise<void> })(
+      root,
+      mainId,
+      { parent: presetIdentity },
+    )
+    const mainAgent = Object.assign(mainId, {
+      options: { model: 'deepseek-v3.2' },
+      session: mainSession,
+      ctx: mainScope.ctx,
+    }) as unknown as Agent
+    ;(root as unknown as { emit: (ev: string, p: unknown) => void }).emit('agent/inbox/claimed', {
+      agent: mainAgent,
+      message: { source: { kind: 'user' }, content: [{ type: 'text', text: '修复报错' }] },
+      turn: 1,
+    })
+    expect(root.tools.getAll(mainAgent).map((t) => t.name).sort()).toEqual(['edit', 'pwsh', 'read'])
+
+    // 3. Disposing `agent.ctx` scope without emitting `agent/disposed` cleans up via dual-ownership `agent.ctx.effect`!
+    await mainScope.dispose()
+    await subScope.dispose()
+    await pluginFiber.dispose()
+    await presetScope.dispose()
   })
 })

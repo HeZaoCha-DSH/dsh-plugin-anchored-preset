@@ -8,7 +8,7 @@
  *   --no-locked  do not pass --locked to cargo (default: locked)
  */
 import { spawnSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, statSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -76,8 +76,28 @@ const builtPath = candidatePaths.sort((left, right) => statSync(right).mtimeMs -
 
 const destinationDir = join(root, 'native', platformArch)
 const destinationPath = join(destinationDir, 'anchored_core.node')
+const backupPath = `${destinationPath}.old`
 mkdirSync(destinationDir, { recursive: true })
-copyFileSync(builtPath, destinationPath)
+rmSync(backupPath, { force: true })
+try {
+  copyFileSync(builtPath, destinationPath)
+} catch (err) {
+  const code = err && typeof err === 'object' ? err.code : undefined
+  if ((code === 'EBUSY' || code === 'EPERM') && existsSync(destinationPath)) {
+    try {
+      renameSync(destinationPath, backupPath)
+      copyFileSync(builtPath, destinationPath)
+    } catch (retryErr) {
+      console.error(
+        `build:native failed (${code}): ${destinationPath} is locked. ` +
+          'Close running DeepSeek Harness / Electron processes that hold anchored_core.node and retry.',
+      )
+      throw retryErr
+    }
+  } else {
+    throw err
+  }
+}
 
 const bytes = statSync(destinationPath).size
 if (bytes === 0) {

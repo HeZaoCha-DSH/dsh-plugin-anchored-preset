@@ -1,6 +1,6 @@
 {
   "meta": {
-    "name": "Anchored Standard (Rust Engine)",
-    "description": "Rust + N-API multi-signal first-turn task anchoring and deadlock-free bootstrap plugin"
+    "title": "Anchored tool bootstrap",
+    "description": "Classifies the first user prompt in Rust to expose a minimal Turn-1 tool allowlist and task persona, then promotes to the full catalog without deadlocks. Disabling restores the full tool catalog on Turn 1."
   }
 }

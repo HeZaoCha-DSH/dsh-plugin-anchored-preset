@@ -40,11 +40,11 @@ describe('anchored-preset TS shell', () => {
     })
 
     expect(assembled.sections.map((s) => s.name)).toEqual([
-      'anchored-persona',
       'harness:identity',
+      'anchored-persona',
       'tool:web_search',
     ])
-    expect(assembled.sections[1]).toBe(idSection)
+    expect(assembled.sections[0]).toBe(idSection)
     expect(assembled.sections[2]).toBe(webSection)
     expect(assembled.contexts).toHaveLength(1)
 

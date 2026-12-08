@@ -21,6 +21,9 @@ importers:
       '@deepseek-ai/dsh-plan-mode':
         specifier: 0.2.3-alpha.4
         version: 0.2.3-alpha.4(d2af8ca11078c9dcbb92c877f349efbd)
+      '@deepseek-ai/dsh-scope':
+        specifier: 0.2.3-alpha.4
+        version: 0.2.3-alpha.4(@deepseek-ai/cordis@4.2.0-alpha.3)
       '@deepseek-ai/dsh-session':
         specifier: 0.2.3-alpha.4
         version: 0.2.3-alpha.4(@deepseek-ai/cordis@4.2.0-alpha.3)(@deepseek-ai/dsh-llm@0.2.3-alpha.4(@deepseek-ai/cordis@4.2.0-alpha.3)(@deepseek-ai/dsh-error@0.2.3-alpha.4(@deepseek-ai/cordis@4.2.0-alpha.3)))

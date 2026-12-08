@@ -19,7 +19,7 @@ use napi_derive::napi;
 use crate::convert::{extract_message_view, extract_session_event};
 
 /// Binary ABI version checked by the TypeScript loader at startup.
-pub const ABI_VERSION: u32 = 2;
+pub const ABI_VERSION: u32 = 3;
 
 /// Durable projection state exchanged with `ctx.sessionProjections`.
 #[napi(object)]
@@ -251,6 +251,7 @@ impl AnchoredRuntime {
         &self,
         session_id: String,
         model_id: Option<String>,
+        plan_active: bool,
         sections: Vec<SectionInput>,
     ) -> Result<Option<PromptPlan>> {
         let rt = &self.rt;
@@ -267,7 +268,7 @@ impl AnchoredRuntime {
                 })
                 .collect();
             Ok(rt
-                .assemble(&session_id, model_id.as_deref(), &views)
+                .assemble(&session_id, model_id.as_deref(), plan_active, &views)
                 .map(|plan| PromptPlan {
                     persona_text: plan.persona_text.to_owned(),
                     keep: plan.keep,

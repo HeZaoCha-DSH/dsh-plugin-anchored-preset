@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url'
 const PACKAGE_ROOT = fileURLToPath(new URL('../', import.meta.url))
 
 /** Native ABI version expected by this TypeScript shell. */
-export const EXPECTED_ABI_VERSION = 2
+export const EXPECTED_ABI_VERSION = 3
 
 /** Canonical task anchor modes produced by the Rust classifier. */
 export const ANCHOR_MODES = [
@@ -85,6 +85,7 @@ export interface AnchoredRuntimeBinding {
   assemblePrompt(
     sessionId: string,
     modelId: string | null | undefined,
+    planActive: boolean,
     sections: readonly SectionInput[],
   ): PromptPlan | null
   dispose(): void

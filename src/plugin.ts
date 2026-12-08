@@ -5,6 +5,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { PlanModeController } from '@deepseek-ai/dsh-plan-mode'
+import { scopeOf, scopeParentOf, type ScopeKey } from '@deepseek-ai/dsh-scope'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import '@deepseek-ai/dsh-session-projection'
 import type { AssembledSection, PromptAssembly } from '@deepseek-ai/dsh-system-prompt'
@@ -37,6 +38,7 @@ interface SessionHandles {
   agent: Agent
   restriction?: (() => void) | undefined
   suppression?: (() => void) | undefined
+  agentEffect?: (() => void) | undefined
 }
 
 export interface ApplyOptions {
@@ -55,21 +57,56 @@ function readPlanActive(ctx: Context, agent: Agent): boolean {
   }
 }
 
-function collectFacts(ctx: Context, agent: Agent, skipTools = false): HostFacts {
-  if (skipTools) {
-    return { visibleTools: [], inheritedTools: [], planActive: false }
+function isEligibleAgent(ctx: Context, agent: Agent, config: Config): boolean {
+  if (config.skipSubagents) {
+    const header =
+      agent.session.readonlyView?.().header ??
+      (agent.session as unknown as { header?: { origin?: string } }).header
+    if (header?.origin === 'subagent') return false
   }
-  const visibleTools = ctx.tools.getAll(agent).map((tool) => tool.name)
+  if (config.targetPresets.length > 0) {
+    const registry = ctx.get('agentPresets') as
+      | { composedPreset?: (c: Context) => string | undefined; presetForSession?: (s: Session) => string | null }
+      | undefined
+    const presetId = registry?.composedPreset?.(agent.ctx) ?? registry?.presetForSession?.(agent.session)
+    if (presetId !== undefined && presetId !== null && !config.targetPresets.includes(presetId)) {
+      return false
+    }
+  }
+  return true
+}
+
+function listToolNames(tools: unknown, scope?: ScopeKey): string[] {
+  const svc = tools as {
+    getAll?: (s?: ScopeKey) => readonly { name: string }[]
+    definitions?: (s?: ScopeKey) => readonly { name: string }[]
+  }
+  const list =
+    typeof svc.getAll === 'function'
+      ? svc.getAll(scope)
+      : typeof svc.definitions === 'function'
+        ? svc.definitions(scope)
+        : []
+  return list.map((tool) => tool.name)
+}
+
+function collectFacts(ctx: Context, agent: Agent, skipTools = false): HostFacts {
+  const planActive = readPlanActive(ctx, agent)
+  if (skipTools) {
+    return { visibleTools: [], inheritedTools: [], planActive }
+  }
+  const visibleTools = listToolNames(ctx.tools, agent)
+  const parentScope = scopeParentOf(agent) ?? scopeOf(ctx)
   let inheritedTools: string[] = []
   try {
-    inheritedTools = ctx.tools.getAll().map((tool) => tool.name)
+    inheritedTools = listToolNames(ctx.tools, parentScope)
   } catch {
     inheritedTools = []
   }
   return {
     visibleTools,
     inheritedTools,
-    planActive: readPlanActive(ctx, agent),
+    planActive,
   }
 }
 
@@ -94,16 +131,14 @@ function executeDirective(
   directive: Directive,
 ): void {
   const sessionId = agent.session.id
-  let entry = handles.get(sessionId)
+  const entry = handles.get(sessionId)
 
   if (directive.releaseRestriction && entry !== undefined) {
     entry.restriction?.()
     entry.restriction = undefined
   }
 
-  if (directive.restrictAllow !== undefined && directive.restrictAllow !== null) {
-    entry ??= { agent }
-    handles.set(sessionId, entry)
+  if (directive.restrictAllow !== undefined && directive.restrictAllow !== null && entry !== undefined) {
     entry.restriction?.()
     entry.restriction = undefined
     try {
@@ -125,9 +160,7 @@ function executeDirective(
     }
   }
 
-  if (directive.suppressContexts === true) {
-    entry ??= { agent }
-    handles.set(sessionId, entry)
+  if (directive.suppressContexts === true && entry !== undefined) {
     const scopedPrompt = agent.ctx.get('systemPrompt')
     if (scopedPrompt !== undefined) {
       entry.suppression ??= scopedPrompt.suppressRuntimeContext()
@@ -167,6 +200,24 @@ export async function applyWithRuntime(
 
   const handles = new Map<string, SessionHandles>()
 
+  function cleanupSession(sessionId: string): void {
+    const entry = handles.get(sessionId)
+    if (entry === undefined) return
+    handles.delete(sessionId)
+    entry.restriction?.()
+    entry.restriction = undefined
+    entry.suppression?.()
+    entry.suppression = undefined
+    const disposeAgentEffect = entry.agentEffect
+    entry.agentEffect = undefined
+    disposeAgentEffect?.()
+    try {
+      rt.disposeSession(sessionId)
+    } catch {
+      // Runtime may already be disposed during plugin teardown.
+    }
+  }
+
   function guard(label: string, fn: () => void): void {
     try {
       fn()
@@ -177,6 +228,7 @@ export async function applyWithRuntime(
   }
 
   function prepare(agent: Agent, claimed?: object): void {
+    if (!isEligibleAgent(ctx, agent, config)) return
     const existing = handles.get(agent.session.id)
     if (existing !== undefined) {
       existing.agent = agent
@@ -192,7 +244,15 @@ export async function applyWithRuntime(
       (directive.restrictAllow !== undefined && directive.restrictAllow !== null) ||
       (directive.suppressContexts !== undefined && directive.suppressContexts !== null)
     ) {
-      handles.set(agent.session.id, { agent })
+      const entry: SessionHandles = { agent }
+      handles.set(agent.session.id, entry)
+      // Dual ownership: if `agent.ctx` disposes without `agent/disposed`, clean up immediately.
+      if (typeof agent.ctx.effect === 'function') {
+        const dispose = agent.ctx.effect(() => () => cleanupSession(agent.session.id))
+        entry.agentEffect = () => {
+          void dispose()
+        }
+      }
       executeDirective(ctx, rt, handles, agent, directive)
     }
   }
@@ -230,11 +290,7 @@ export async function applyWithRuntime(
   ctx.on(
     'agent/disposed',
     ({ agent }) => {
-      guard('agent/disposed', () => {
-        const directive = rt.disposeSession(agent.session.id)
-        executeDirective(ctx, rt, handles, agent, directive)
-        handles.delete(agent.session.id)
-      })
+      guard('agent/disposed', () => cleanupSession(agent.session.id))
     },
     { global: true },
   )
@@ -249,7 +305,12 @@ export async function applyWithRuntime(
     }
 
     const modelId = context.modelSelection?.model ?? agent.options.model
-    const plan = rt.assemblePrompt(agent.session.id, modelId, assembled.sections)
+    const plan = rt.assemblePrompt(
+      agent.session.id,
+      modelId,
+      readPlanActive(ctx, agent),
+      assembled.sections,
+    )
     if (plan === null) return assembled
 
     const personaSection: AssembledSection = {
@@ -258,25 +319,27 @@ export async function applyWithRuntime(
       text: plan.personaText,
       interpolate: false,
     }
-    const kept: AssembledSection[] = []
+    const beforePersona: AssembledSection[] = []
+    const afterPersona: AssembledSection[] = []
     for (const index of plan.keep) {
       const section = assembled.sections[index]
-      if (section !== undefined) {
-        kept.push(section)
+      if (section === undefined) continue
+      if (typeof section.order === 'number' && section.order < personaOrder) {
+        beforePersona.push(section)
+      } else {
+        afterPersona.push(section)
       }
     }
     return {
       ...assembled,
-      sections: [personaSection, ...kept],
+      sections: [...beforePersona, personaSection, ...afterPersona],
     }
   })
 
   ctx.effect(() => () => {
-    for (const entry of handles.values()) {
-      entry.restriction?.()
-      entry.suppression?.()
+    for (const sessionId of Array.from(handles.keys())) {
+      cleanupSession(sessionId)
     }
-    handles.clear()
     rt.dispose()
   }, 'anchored-preset: release restrictions and native runtime')
 }
