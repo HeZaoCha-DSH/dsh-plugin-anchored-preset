@@ -11,6 +11,9 @@ description = "N-API bindings for anchored-core"
 [lib]
 crate-type = ["cdylib"]
 
+[lints]
+workspace = true
+
 [dependencies]
 anchored-core.workspace = true
 napi.workspace = true

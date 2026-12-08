@@ -1,11 +1,11 @@
-//! Validated configuration for the anchored-preset core engine.
+//! Validated configuration for the anchored-preset core runtime.
 
 use serde::{Deserialize, Serialize};
 
 use crate::error::CoreError;
 
-/// Supported configuration schema version.
-pub const CONFIG_SCHEMA_VERSION: u32 = 1;
+/// Supported configuration schema version (CoreConfig v2).
+pub const CONFIG_SCHEMA_VERSION: u32 = 2;
 /// Default byte cap inspected during first-turn classification.
 pub const DEFAULT_MAX_CLASSIFY_BYTES: usize = 32_768;
 /// Minimum allowed byte cap so short prompts are never truncated to empty.
@@ -13,36 +13,26 @@ pub const MIN_MAX_CLASSIFY_BYTES: usize = 256;
 /// Upper bound protecting synchronous classification latency.
 pub const MAX_MAX_CLASSIFY_BYTES: usize = 1_048_576;
 
-fn default_schema_version() -> u32 {
-    CONFIG_SCHEMA_VERSION
-}
-
-fn default_true() -> bool {
-    true
-}
-
-fn default_max_classify_bytes() -> usize {
-    DEFAULT_MAX_CLASSIFY_BYTES
-}
-
-/// Core configuration passed once as JSON when constructing the native handle.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Core configuration passed once as JSON when constructing `AnchoredRuntime`.
+///
+/// All fields are required in JSON (`deny_unknown_fields`, no serde defaults)
+/// so defaults live exclusively in the TypeScript Schemastery schema.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CoreConfig {
-    /// Wire contract version (must equal `1`).
-    #[serde(default = "default_schema_version")]
+    /// Wire contract version (must equal `2`).
     pub schema_version: u32,
-    /// Promote the session on `turn/end` even if Turn 1 executed zero tool calls,
-    /// preventing Turn-2+ deadlocks after conversational openings.
-    #[serde(default = "default_true")]
+    /// Promote the session on `turn/end` even if Turn 1 executed zero tool calls.
     pub promote_on_turn_end: bool,
-    /// Preserve active guardrail sections (`plan:policy`, `plan:status`, `team:policy`,
-    /// `complete`, and `retire` notices) during Turn-1 anchoring.
-    #[serde(default = "default_true")]
+    /// Preserve active guardrail sections during Turn-1 anchoring.
     pub preserve_guardrail_sections: bool,
+    /// Suppress optional runtime contexts once anchored.
+    pub suppress_optional_contexts: bool,
     /// Maximum UTF-8 prefix bytes inspected by the classifier.
-    #[serde(default = "default_max_classify_bytes")]
     pub max_classify_bytes: usize,
+    /// Host section orders resolved via `ctx.systemPrompt.getSectionOrder(...)`
+    /// that must be preserved during Turn-1 anchoring.
+    pub preserved_section_orders: Vec<f64>,
 }
 
 impl Default for CoreConfig {
@@ -51,22 +41,24 @@ impl Default for CoreConfig {
             schema_version: CONFIG_SCHEMA_VERSION,
             promote_on_turn_end: true,
             preserve_guardrail_sections: true,
+            suppress_optional_contexts: true,
             max_classify_bytes: DEFAULT_MAX_CLASSIFY_BYTES,
+            preserved_section_orders: Vec::new(),
         }
     }
 }
 
 impl CoreConfig {
-    /// Parse and validate configuration JSON. Empty string uses defaults.
+    /// Parse and validate configuration JSON.
     pub fn from_json(raw: &str) -> Result<Self, CoreError> {
         let trimmed = raw.trim();
-        let config: Self = if trimmed.is_empty() {
-            Self::default()
-        } else {
-            serde_json::from_str(trimmed).map_err(|err| {
-                CoreError::invalid_request(format!("invalid CoreConfig JSON: {err}"))
-            })?
-        };
+        if trimmed.is_empty() {
+            return Err(CoreError::invalid_request(
+                "CoreConfig JSON must not be empty",
+            ));
+        }
+        let config: Self = serde_json::from_str(trimmed)
+            .map_err(|err| CoreError::invalid_request(format!("invalid CoreConfig JSON: {err}")))?;
         config.validate()?;
         Ok(config)
     }
@@ -85,6 +77,15 @@ impl CoreConfig {
                 self.max_classify_bytes
             )));
         }
+        if self
+            .preserved_section_orders
+            .iter()
+            .any(|order| !order.is_finite())
+        {
+            return Err(CoreError::invalid_request(
+                "preservedSectionOrders must contain only finite numbers",
+            ));
+        }
         Ok(())
     }
 }
@@ -93,20 +94,52 @@ impl CoreConfig {
 mod tests {
     use super::{CONFIG_SCHEMA_VERSION, CoreConfig};
 
-    #[test]
-    fn empty_or_default_object_uses_safe_defaults() {
-        let from_empty = CoreConfig::from_json("").unwrap();
-        let from_obj = CoreConfig::from_json("{}").unwrap();
-        assert_eq!(from_empty, CoreConfig::default());
-        assert_eq!(from_obj.schema_version, CONFIG_SCHEMA_VERSION);
-        assert!(from_obj.promote_on_turn_end);
-        assert!(from_obj.preserve_guardrail_sections);
+    fn valid_json() -> &'static str {
+        r#"{
+            "schemaVersion": 2,
+            "promoteOnTurnEnd": true,
+            "preserveGuardrailSections": true,
+            "suppressOptionalContexts": true,
+            "maxClassifyBytes": 32768,
+            "preservedSectionOrders": [500, 600, 800, 9900]
+        }"#
     }
 
     #[test]
-    fn rejects_unknown_fields_and_invalid_bounds() {
-        assert!(CoreConfig::from_json(r#"{"unknownField":true}"#).is_err());
-        assert!(CoreConfig::from_json(r#"{"schemaVersion":2}"#).is_err());
-        assert!(CoreConfig::from_json(r#"{"maxClassifyBytes":16}"#).is_err());
+    fn parses_complete_v2_config() {
+        let cfg = CoreConfig::from_json(valid_json()).unwrap();
+        assert_eq!(cfg.schema_version, CONFIG_SCHEMA_VERSION);
+        assert!(cfg.promote_on_turn_end);
+        assert!(cfg.preserve_guardrail_sections);
+        assert!(cfg.suppress_optional_contexts);
+        assert_eq!(cfg.max_classify_bytes, 32_768);
+        assert_eq!(
+            cfg.preserved_section_orders,
+            vec![500.0, 600.0, 800.0, 9900.0]
+        );
+    }
+
+    #[test]
+    fn rejects_empty_missing_unknown_and_out_of_range() {
+        assert!(CoreConfig::from_json("").is_err());
+        assert!(CoreConfig::from_json("{}").is_err());
+        assert!(
+            CoreConfig::from_json(
+                r#"{"schemaVersion":1,"promoteOnTurnEnd":true,"preserveGuardrailSections":true,"suppressOptionalContexts":true,"maxClassifyBytes":32768,"preservedSectionOrders":[]}"#
+            )
+            .is_err()
+        );
+        assert!(
+            CoreConfig::from_json(
+                r#"{"schemaVersion":2,"promoteOnTurnEnd":true,"preserveGuardrailSections":true,"suppressOptionalContexts":true,"maxClassifyBytes":16,"preservedSectionOrders":[]}"#
+            )
+            .is_err()
+        );
+        assert!(
+            CoreConfig::from_json(
+                r#"{"schemaVersion":2,"promoteOnTurnEnd":true,"preserveGuardrailSections":true,"suppressOptionalContexts":true,"maxClassifyBytes":32768,"preservedSectionOrders":[],"extra":1}"#
+            )
+            .is_err()
+        );
     }
 }

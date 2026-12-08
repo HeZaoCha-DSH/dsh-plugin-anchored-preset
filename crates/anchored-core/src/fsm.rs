@@ -1,23 +1,15 @@
 //! Pure, monotonic, deadlock-free session anchor FSM.
 //!
-//! State transitions fold durable DeepSeek Harness session events:
-//! - First real `user/message` (`source_kind == "user"` with non-whitespace text)
-//!   locks `mode` once for the session. Synthetic reminders (`plan-mode`,
-//!   `time-context`, `tool-registry`) never classify.
-//! - Any `tool/call` or `tool/ptc-dispatch-start` promotes `promoted = true`.
-//! - Any `turn/end` after a classified user message (or after `turn/start` in an
-//!   anchored session) promotes `promoted = true` when `promote_on_turn_end` is
-//!   enabled, eliminating the Turn-2+ deadlock when Turn 1 answered pure prose.
+//! Returns `None` when an event leaves [`SessionAnchorState`] unchanged so the
+//! host projection `apply` can return the original state reference (`Object.is`).
 
 use serde::{Deserialize, Serialize};
 
 use crate::classifier::{AnchorMode, classify_task};
 use crate::config::CoreConfig;
+use crate::event::SessionEventKind;
 
 /// Durable projection state stored per session (`agentOfficeAnchoredBootstrap`).
-///
-/// Field names (`mode`, `promoted`) are backward-compatible with v1 persisted
-/// states (`{ mode: "weak" | "spec" | "react" | null, promoted: boolean }`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionAnchorState {
@@ -26,81 +18,65 @@ pub struct SessionAnchorState {
     pub promoted: bool,
 }
 
-/// Normalized session event envelope passed from the TypeScript projection / listener.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SessionEventInput {
-    /// Durable event type (`"user/message"`, `"tool/call"`, `"turn/end"`, etc.).
-    pub event_type: String,
-    /// `message.source.kind` for `"user/message"` events (`"user"`, `"plan-mode"`, etc.).
-    #[serde(default)]
-    pub source_kind: Option<String>,
-    /// Extracted plain text for `"user/message"` events.
-    #[serde(default)]
-    pub text: Option<String>,
-}
-
-/// Fold one durable session event into [`SessionAnchorState`].
+/// Fold one normalized session event into [`SessionAnchorState`].
 ///
-/// Invariants:
-/// - `promoted` is monotonic (`true` never reverts to `false`).
-/// - `mode` is write-once (`Some(m)` never changes across later turns).
-/// - Synthetic user-role reminders (`source_kind != Some("user")`) never set `mode`.
+/// Returns `None` if the event produces no state transition, or `Some(next)`
+/// when `mode` or `promoted` changed.
 pub fn fold_event(
     state: SessionAnchorState,
-    event: &SessionEventInput,
+    event: &SessionEventKind,
     config: &CoreConfig,
-) -> SessionAnchorState {
-    match event.event_type.as_str() {
-        "user/message" => {
+) -> Option<SessionAnchorState> {
+    match event {
+        SessionEventKind::UserMessage(msg) => {
             if state.mode.is_some() {
-                return state;
+                return None;
             }
-            if event.source_kind.as_deref() != Some("user") {
-                return state;
+            if msg.source_kind.as_deref() != Some("user") {
+                return None;
             }
-            let Some(raw_text) = event.text.as_deref() else {
-                return state;
-            };
-            let trimmed = raw_text.trim();
+            let trimmed = msg.text.trim();
             if trimmed.is_empty() {
-                return state;
+                return None;
             }
             let mode = classify_task(trimmed, config.max_classify_bytes);
-            SessionAnchorState {
+            Some(SessionAnchorState {
                 mode: Some(mode),
                 promoted: state.promoted,
-            }
+            })
         }
-        "tool/call" | "tool/ptc-dispatch-start" | "tool/ptc-dispatch" => {
+        SessionEventKind::ToolCall
+        | SessionEventKind::PtcDispatchStart
+        | SessionEventKind::PtcDispatch => {
             if state.promoted {
-                state
+                None
             } else {
-                SessionAnchorState {
+                Some(SessionAnchorState {
                     mode: state.mode,
                     promoted: true,
-                }
+                })
             }
         }
-        "turn/end" => {
+        SessionEventKind::TurnEnd => {
             if !config.promote_on_turn_end || state.promoted || state.mode.is_none() {
-                state
+                None
             } else {
-                SessionAnchorState {
+                Some(SessionAnchorState {
                     mode: state.mode,
                     promoted: true,
-                }
+                })
             }
         }
-        _ => state,
+        SessionEventKind::PlanMode | SessionEventKind::Other => None,
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{SessionAnchorState, SessionEventInput, fold_event};
+    use super::{SessionAnchorState, fold_event};
     use crate::classifier::AnchorMode;
     use crate::config::CoreConfig;
+    use crate::event::{MessageView, SessionEventKind};
 
     #[test]
     fn pure_qa_first_turn_promotes_on_turn_end_without_deadlock() {
@@ -108,45 +84,48 @@ mod tests {
         let s0 = SessionAnchorState::default();
         let s1 = fold_event(
             s0,
-            &SessionEventInput {
-                event_type: "user/message".to_owned(),
+            &SessionEventKind::UserMessage(MessageView {
                 source_kind: Some("user".to_owned()),
-                text: Some("你好！".to_owned()),
-            },
+                text: "你好！".to_owned(),
+            }),
             &cfg,
-        );
+        )
+        .unwrap();
         assert_eq!(s1.mode, Some(AnchorMode::GeneralWeak));
         assert!(!s1.promoted);
 
         // Model replies in prose without calling any tool; turn ends.
-        let s2 = fold_event(
-            s1,
-            &SessionEventInput {
-                event_type: "turn/end".to_owned(),
-                source_kind: None,
-                text: None,
-            },
-            &cfg,
-        );
+        let s2 = fold_event(s1, &SessionEventKind::TurnEnd, &cfg).unwrap();
         assert_eq!(s2.mode, Some(AnchorMode::GeneralWeak));
         assert!(s2.promoted);
+
+        // Subsequent events leave promoted state unchanged -> None.
+        assert_eq!(fold_event(s2, &SessionEventKind::TurnEnd, &cfg), None);
+        assert_eq!(fold_event(s2, &SessionEventKind::ToolCall, &cfg), None);
     }
 
     #[test]
     fn synthetic_system_reminders_never_classify_mode() {
         let cfg = CoreConfig::default();
         let s0 = SessionAnchorState::default();
-        let s1 = fold_event(
+        let out = fold_event(
             s0,
-            &SessionEventInput {
-                event_type: "user/message".to_owned(),
+            &SessionEventKind::UserMessage(MessageView {
                 source_kind: Some("plan-mode".to_owned()),
-                text: Some("The user switched this session to plan mode.".to_owned()),
-            },
+                text: "The user switched this session to plan mode.".to_owned(),
+            }),
             &cfg,
         );
-        assert_eq!(s1.mode, None);
-        assert!(!s1.promoted);
+        assert_eq!(out, None);
+    }
+
+    #[test]
+    fn uninterested_events_return_none() {
+        let cfg = CoreConfig::default();
+        let s0 = SessionAnchorState::default();
+        assert_eq!(fold_event(s0, &SessionEventKind::PlanMode, &cfg), None);
+        assert_eq!(fold_event(s0, &SessionEventKind::Other, &cfg), None);
+        assert_eq!(fold_event(s0, &SessionEventKind::TurnEnd, &cfg), None);
     }
 
     #[test]
@@ -181,12 +160,20 @@ mod tests {
             let seq_len = rng.usize(0..32);
             for _ in 0..seq_len {
                 let prev = state;
-                let input = SessionEventInput {
-                    event_type: event_types[rng.usize(0..event_types.len())].to_owned(),
-                    source_kind: sources[rng.usize(0..sources.len())].map(str::to_owned),
-                    text: texts[rng.usize(0..texts.len())].map(str::to_owned),
-                };
-                state = fold_event(state, &input, &cfg);
+                let event_type = event_types[rng.usize(0..event_types.len())];
+                let source_kind = sources[rng.usize(0..sources.len())].map(str::to_owned);
+                let text = texts[rng.usize(0..texts.len())].map(str::to_owned);
+                let ev = SessionEventKind::from_parts(
+                    event_type,
+                    text.map(|t| MessageView {
+                        source_kind,
+                        text: t,
+                    }),
+                );
+                if let Some(next) = fold_event(state, &ev, &cfg) {
+                    assert_ne!(next, prev);
+                    state = next;
+                }
                 if prev.promoted {
                     assert!(state.promoted);
                 }

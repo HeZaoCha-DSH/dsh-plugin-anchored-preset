@@ -1,12 +1,8 @@
-//! Guardrail-preserving system prompt section synthesizer.
+//! Guardrail-preserving system prompt section planner.
 //!
-//! Fixes a subtle bug in legacy `dsh-anchored-standard`: on Turn 1, replacing
-//! `sections` with `[{ name: 'anchored-persona', text }]` silently erased
-//! `plan:policy`, `plan:status`, `team:policy`, `complete` sections, and
-//! `retire` notices. Here, mandatory collaboration guardrails and retirement
-//! notices are always retained with their canonical `order`.
-
-use serde::{Deserialize, Serialize};
+//! Outputs a `PromptPlan` (`persona_text` + `keep` indices) instead of
+//! cloning and re-serializing `AssembledSection` objects across FFI so host-owned
+//! fields (such as `replacement` or future extensions) are never dropped.
 
 use crate::classifier::AnchorMode;
 
@@ -48,34 +44,22 @@ Decompose independent workstreams cleanly across subagents or workflows, avoid o
 const PERSONA_INTERACTIVE_OPS: &str = "You are a hands-on systems and environment operator.\n\
 Execute interactive terminal, worktree, or desktop operations step-by-step, observing actual state after each action before proceeding.";
 
-/// Serializable mirror of DeepSeek Harness `AssembledSection`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PromptSectionItem {
+/// Lightweight projection of a host `AssembledSection`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SectionView {
     pub name: String,
-    #[serde(default)]
-    pub order: f64,
+    pub order: Option<f64>,
     pub text: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub interpolate: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub complete: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replacement: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retire: Option<bool>,
 }
 
-/// Request sent to [`assemble_prompt_sections`].
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PromptAssembleRequest {
-    pub mode: AnchorMode,
-    pub promoted: bool,
-    pub restricted: bool,
-    #[serde(default)]
-    pub model_id: Option<String>,
-    pub sections: Vec<PromptSectionItem>,
+/// Prompt transformation plan returned to the TypeScript shell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PromptPlan {
+    pub persona_text: &'static str,
+    pub keep: Vec<u32>,
 }
 
 /// Select the persona text for `mode` and `model_id`.
@@ -107,89 +91,95 @@ fn is_replaceable_persona_section(name: &str) -> bool {
         || name.to_ascii_lowercase().contains("persona")
 }
 
-fn is_guardrail_section(section: &PromptSectionItem) -> bool {
-    if section.complete == Some(true) || section.retire == Some(true) {
+fn is_guardrail_section(section: &SectionView, preserved_orders: &[f64]) -> bool {
+    if section.complete == Some(true)
+        || section.retire == Some(true)
+        || section.replacement.is_some()
+    {
         return true;
     }
-    matches!(
+    if matches!(
         section.name.as_str(),
         "plan:policy" | "plan:status" | "team:policy"
     ) || section.name.starts_with("plan:")
         || section.name.starts_with("team:")
+    {
+        return true;
+    }
+    if let Some(order) = section.order
+        && order.is_finite()
+        && preserved_orders
+            .iter()
+            .any(|&target| (order - target).abs() < f64::EPSILON)
+    {
+        return true;
+    }
+    false
 }
 
-/// Transform assembled prompt sections according to the session's anchor state.
-pub fn assemble_prompt_sections(
-    req: &PromptAssembleRequest,
+/// Plan which prompt sections to keep alongside `anchored-persona`.
+///
+/// Returns `None` when the caller should leave the upstream assembly untouched
+/// (Turn-1 fail-open, or an external `complete: true` section is present).
+pub fn plan_prompt(
+    mode: AnchorMode,
+    promoted: bool,
+    restricted: bool,
+    model_id: Option<&str>,
+    sections: &[SectionView],
     preserve_guardrails: bool,
-) -> Vec<PromptSectionItem> {
-    // If Turn 1 failed open (not promoted and not restricted), keep the full
-    // upstream prompt untouched so tool guidance matches the full catalog.
-    if !req.promoted && !req.restricted {
-        return req.sections.clone();
+    preserved_orders: &[f64],
+) -> Option<PromptPlan> {
+    if !promoted && !restricted {
+        return None;
     }
 
-    // If another plugin registered an explicit `complete: true` section, honour
-    // DSH's contract (SystemPrompt restores complete sections after waterfall).
-    if req
-        .sections
+    if sections
         .iter()
         .any(|s| s.complete == Some(true) && !is_replaceable_persona_section(&s.name))
     {
-        return req.sections.clone();
+        return None;
     }
 
-    let persona_section = PromptSectionItem {
-        name: ANCHORED_PERSONA_SECTION.to_owned(),
-        order: 0.0,
-        text: persona_for(req.mode, req.model_id.as_deref()).to_owned(),
-        interpolate: Some(false),
-        complete: None,
-        replacement: None,
-        retire: None,
-    };
+    let persona_text = persona_for(mode, model_id);
+    let mut keep = Vec::new();
 
-    if req.promoted {
-        let mut out = Vec::with_capacity(req.sections.len() + 1);
-        out.push(persona_section);
-        for section in &req.sections {
-            if !is_replaceable_persona_section(&section.name) {
-                out.push(section.clone());
-            }
-        }
-        return out;
-    }
-
-    // Unpromoted & restricted (Turn 1 active bootstrap): emit the clean task
-    // persona plus any active guardrail / retirement sections.
-    let mut out = vec![persona_section];
-    if preserve_guardrails {
-        for section in &req.sections {
+    if promoted {
+        for (idx, section) in sections.iter().enumerate() {
             if !is_replaceable_persona_section(&section.name)
-                && is_guardrail_section(section)
-                && !section.text.trim().is_empty()
+                && let Ok(index) = u32::try_from(idx)
             {
-                out.push(section.clone());
+                keep.push(index);
+            }
+        }
+        return Some(PromptPlan { persona_text, keep });
+    }
+
+    if preserve_guardrails {
+        for (idx, section) in sections.iter().enumerate() {
+            if !is_replaceable_persona_section(&section.name)
+                && is_guardrail_section(section, preserved_orders)
+                && !section.text.trim().is_empty()
+                && let Ok(index) = u32::try_from(idx)
+            {
+                keep.push(index);
             }
         }
     }
-    out
+
+    Some(PromptPlan { persona_text, keep })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        ANCHORED_PERSONA_SECTION, PromptAssembleRequest, PromptSectionItem,
-        assemble_prompt_sections, persona_for,
-    };
+    use super::{SectionView, persona_for, plan_prompt};
     use crate::classifier::AnchorMode;
 
-    fn sample_section(name: &str, order: f64, text: &str) -> PromptSectionItem {
-        PromptSectionItem {
+    fn sample_section(name: &str, order: f64, text: &str) -> SectionView {
+        SectionView {
             name: name.to_owned(),
-            order,
+            order: Some(order),
             text: text.to_owned(),
-            interpolate: None,
             complete: None,
             replacement: None,
             retire: None,
@@ -197,29 +187,26 @@ mod tests {
     }
 
     #[test]
-    fn turn_one_preserves_plan_and_team_guardrails_while_dropping_tool_clutter() {
+    fn turn_one_preserves_plan_team_ptc_and_structured_output_while_dropping_tool_clutter() {
         let sections = vec![
             sample_section("deployment:persona-prefix", 0.0, "Default coding agent"),
             sample_section("plan:policy", 500.0, "You are in plan mode."),
             sample_section("plan:status", 501.0, "Plan mode is active."),
+            sample_section("ptc:only", 800.0, "Use run_code."),
             sample_section("tool:glob", 1400.0, "Use glob for files."),
+            sample_section("output:schema", 9900.0, "Return JSON."),
         ];
-        let out = assemble_prompt_sections(
-            &PromptAssembleRequest {
-                mode: AnchorMode::PlanMode,
-                promoted: false,
-                restricted: true,
-                model_id: Some("deepseek-v3.2".to_owned()),
-                sections,
-            },
+        let plan = plan_prompt(
+            AnchorMode::PlanMode,
+            false,
             true,
-        );
-        let names: Vec<&str> = out.iter().map(|s| s.name.as_str()).collect();
-        assert_eq!(
-            names,
-            vec![ANCHORED_PERSONA_SECTION, "plan:policy", "plan:status"]
-        );
-        assert_eq!(out[0].interpolate, Some(false));
+            Some("deepseek-v3.2"),
+            &sections,
+            true,
+            &[500.0, 600.0, 800.0, 9900.0],
+        )
+        .unwrap();
+        assert_eq!(plan.keep, vec![1, 2, 3, 5]);
     }
 
     #[test]
@@ -230,20 +217,29 @@ mod tests {
             sample_section("tool:pwsh", 1010.0, "PowerShell guidance"),
             sample_section("deployment:persona-suffix", 10200.0, ""),
         ];
-        let out = assemble_prompt_sections(
-            &PromptAssembleRequest {
-                mode: AnchorMode::SpecFix,
-                promoted: true,
-                restricted: false,
-                model_id: Some("deepseek-v3.2".to_owned()),
-                sections,
-            },
+        let plan = plan_prompt(
+            AnchorMode::SpecFix,
             true,
-        );
-        let names: Vec<&str> = out.iter().map(|s| s.name.as_str()).collect();
-        assert_eq!(
-            names,
-            vec![ANCHORED_PERSONA_SECTION, "harness:identity", "tool:pwsh"]
+            false,
+            Some("deepseek-v3.2"),
+            &sections,
+            true,
+            &[],
+        )
+        .unwrap();
+        assert_eq!(plan.keep, vec![0, 2]);
+    }
+
+    #[test]
+    fn external_complete_section_causes_passthrough() {
+        let mut complete = sample_section("custom:full", 100.0, "Complete prompt");
+        complete.complete = Some(true);
+        let sections = vec![
+            sample_section("deployment:persona-prefix", 0.0, "Default"),
+            complete,
+        ];
+        assert!(
+            plan_prompt(AnchorMode::SpecFix, true, false, None, &sections, true, &[],).is_none()
         );
     }
 

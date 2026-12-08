@@ -45,6 +45,21 @@ impl AnchorMode {
             Self::InteractiveOps => "interactive_ops",
         }
     }
+
+    /// Parse a wire string representation into [`AnchorMode`].
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "weak" => Some(Self::GeneralWeak),
+            "spec" => Some(Self::SpecFix),
+            "react" => Some(Self::ReactBuild),
+            "plan" => Some(Self::PlanMode),
+            "web_research" => Some(Self::WebResearch),
+            "office_doc" => Some(Self::OfficeDoc),
+            "orchestration" => Some(Self::Orchestration),
+            "interactive_ops" => Some(Self::InteractiveOps),
+            _ => None,
+        }
+    }
 }
 
 /// Diagnostic breakdown returned by [`classify_detailed`].
