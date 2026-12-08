@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "name": "Anchored Standard (Rust Engine)",
+    "description": "Rust + N-API multi-signal first-turn task anchoring and deadlock-free bootstrap plugin"
+  }
+}

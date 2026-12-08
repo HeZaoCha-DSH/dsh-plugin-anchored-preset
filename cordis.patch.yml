@@ -1,0 +1,3 @@
+- insert:
+    - id: anchored-tool-bootstrap
+      name: '@harnessagent/anchored-preset'

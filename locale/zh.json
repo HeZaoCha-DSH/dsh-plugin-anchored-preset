@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "name": "Anchored Standard（Rust 锚定引擎）",
+    "description": "基于 Rust + N-API 的多信号首轮意图锚定与无死锁工具渐进揭露插件"
+  }
+}
