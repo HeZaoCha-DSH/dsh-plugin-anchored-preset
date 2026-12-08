@@ -1,212 +1,53 @@
 /**
- * Cordis lifecycle adapter connecting DeepSeek Harness host services to `AnchoredEngine`.
- *
- * Compatible with DSH 0.2.2-rc.* (`ctx.tools.definitions(agent)`) and 0.2.3+ (`ctx.tools.getAll(agent)`).
+ * Thin Cordis lifecycle shell connecting DeepSeek Harness host services to Rust `AnchoredRuntime`.
  */
 
+import type { Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { PlanModeController } from '@deepseek-ai/dsh-plan-mode'
+import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
+import '@deepseek-ai/dsh-session-projection'
+import type { AssembledSection, PromptAssembly } from '@deepseek-ai/dsh-system-prompt'
+import '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
-import { resolveConfig, type PluginConfig } from './config.js'
+import { Config, toCoreConfig } from './config.js'
 import {
   ANCHOR_MODES,
-  createAnchoredEngine,
-  type AnchorMode,
-  type AnchoredEngine,
+  loadAnchoredRuntime,
+  type AnchoredRuntimeBinding,
+  type Directive,
+  type HostFacts,
   type LoadNativeCoreOptions,
-  type PromptSectionItem,
-  type SessionAnchorState,
-  type SessionEventInput,
+  type ProjectionState,
 } from './native.js'
 
 export const name = 'anchored-tool-bootstrap'
 export const inject = ['systemPrompt', 'tools', 'sessionProjections'] as const
+export { Config }
 
 const PROJECTION_KEY = 'agentOfficeAnchoredBootstrap'
 const PROJECTION_STATE_VERSION = 2
 
-const FOLDABLE_EVENT_TYPES = new Set([
-  'user/message',
-  'tool/call',
-  'tool/ptc-dispatch-start',
-  'tool/ptc-dispatch',
-  'turn/end',
-])
+const stateSchema = z.object({
+  mode: z.enum(ANCHOR_MODES).nullable(),
+  promoted: z.boolean(),
+})
 
-export interface HostToolSummary {
-  readonly name: string
+interface SessionHandles {
+  agent: Agent
+  restriction?: (() => void) | undefined
+  suppression?: (() => void) | undefined
 }
 
-export interface HostScopedTools {
-  restrict(filter: { allow?: readonly string[]; deny?: readonly string[] }): () => void
+export interface ApplyOptions {
+  runtime?: AnchoredRuntimeBinding
+  nativeOptions?: LoadNativeCoreOptions
 }
 
-export interface HostToolsService {
-  getAll?(scope?: unknown): readonly HostToolSummary[]
-  definitions?(scope?: unknown): readonly HostToolSummary[]
-}
-
-export interface HostSession {
-  readonly id: string
-}
-
-export interface HostAgentContext {
-  get(name: 'tools'): HostScopedTools | undefined
-}
-
-export interface HostAgent {
-  readonly session: HostSession
-  readonly ctx: HostAgentContext
-  readonly options?: {
-    readonly model?: string
-  }
-}
-
-export interface HostUserMessage {
-  readonly source?: { readonly kind?: string }
-  readonly content?: readonly unknown[]
-  readonly message?: {
-    readonly source?: { readonly kind?: string }
-    readonly content?: readonly unknown[]
-  }
-}
-
-export interface HostSessionEvent {
-  readonly type: string
-  readonly data?: unknown
-}
-
-export interface HostPromptPresentation {
-  readonly sections: readonly PromptSectionItem[]
-  readonly contexts: readonly unknown[]
-  readonly variables: Record<string, string | undefined>
-}
-
-export interface HostAssembleContext {
-  readonly agent?: HostAgent
-  readonly session?: HostSession
-  readonly modelSelection?: {
-    readonly provider?: string
-    readonly model?: string
-  }
-}
-
-export interface HostProjectionHandle<S> {
-  stateOf(session: HostSession): S
-}
-
-export interface HostContext {
-  readonly tools: HostToolsService
-  readonly sessionProjections: {
-    register<S>(definition: {
-      key: string
-      stateVersion: number
-      stateSchema: unknown
-      init: () => S
-      apply: (state: S, event: HostSessionEvent) => S
-    }): Promise<HostProjectionHandle<S>>
-  }
-  readonly logger?: {
-    warn?: (message: string) => void
-  }
-  get?(serviceName: string): unknown
-  on(
-    event: 'agent/created',
-    listener: (payload: { agent: HostAgent }) => void,
-    options?: { global?: boolean },
-  ): () => void
-  on(
-    event: 'agent/inbox/claimed',
-    listener: (payload: { agent: HostAgent; message: HostUserMessage; turn?: number }) => void,
-    options?: { global?: boolean },
-  ): () => void
-  on(
-    event: 'agent/disposed',
-    listener: (payload: { agent: HostAgent }) => void,
-    options?: { global?: boolean },
-  ): () => void
-  on(
-    event: 'session/event',
-    listener: (session: HostSession, event: HostSessionEvent) => void,
-    options?: { global?: boolean },
-  ): () => void
-  on(
-    event: 'system-prompt/assemble',
-    listener: (
-      assembly: HostPromptPresentation,
-      context: HostAssembleContext,
-      next: () => Promise<HostPromptPresentation>,
-    ) => Promise<HostPromptPresentation>,
-  ): () => void
-  effect(factory: () => () => void, label?: string): () => void
-}
-
-interface LiveSessionAnchor {
-  agent: HostAgent
-  mode: AnchorMode
-  promoted: boolean
-  release?: (() => void) | undefined
-}
-
-/** Extract plain text from a DSH `user/message` payload or claimed inbox message. */
-export function extractMessageText(raw: unknown): { sourceKind: string | null; text: string } {
-  if (typeof raw !== 'object' || raw === null) {
-    return { sourceKind: null, text: '' }
-  }
-  const record = raw as Record<string, unknown>
-  const nested =
-    typeof record['message'] === 'object' && record['message'] !== null
-      ? (record['message'] as Record<string, unknown>)
-      : record
-  const source =
-    typeof nested['source'] === 'object' && nested['source'] !== null
-      ? (nested['source'] as Record<string, unknown>)
-      : typeof record['source'] === 'object' && record['source'] !== null
-        ? (record['source'] as Record<string, unknown>)
-        : undefined
-  const sourceKind = typeof source?.['kind'] === 'string' ? source['kind'] : null
-  const content = Array.isArray(nested['content']) ? nested['content'] : []
-  const parts: string[] = []
-  for (const block of content) {
-    if (typeof block === 'string') {
-      parts.push(block)
-    } else if (typeof block === 'object' && block !== null) {
-      const text = (block as Record<string, unknown>)['text']
-      if (typeof text === 'string' && text.length > 0) {
-        parts.push(text)
-      }
-    }
-  }
-  return { sourceKind, text: parts.join(' ') }
-}
-
-/** Normalize a host session event for the Rust FSM folder. */
-export function normalizeSessionEvent(event: HostSessionEvent): SessionEventInput {
-  if (event.type !== 'user/message') {
-    return { eventType: event.type }
-  }
-  const extracted = extractMessageText(event.data)
-  return {
-    eventType: event.type,
-    sourceKind: extracted.sourceKind,
-    text: extracted.text,
-  }
-}
-
-function listAvailableTools(toolsService: HostToolsService, agent: HostAgent): string[] {
-  const entries =
-    typeof toolsService.getAll === 'function'
-      ? toolsService.getAll(agent)
-      : typeof toolsService.definitions === 'function'
-        ? toolsService.definitions(agent)
-        : []
-  return entries.map((entry) => entry.name)
-}
-
-function isPlanModeActive(ctx: HostContext, agent: HostAgent): boolean {
+function readPlanActive(ctx: Context, agent: Agent): boolean {
   try {
-    const planMode = ctx.get?.('planMode') as
-      | { get?: (target: HostAgent) => { active?: boolean; pending?: boolean } }
-      | undefined
-    const status = planMode?.get?.(agent)
+    const planMode = ctx.get('planMode') as PlanModeController | undefined
+    const status = planMode?.get(agent)
     if (status === undefined) return false
     return Boolean(status.pending ?? status.active)
   } catch {
@@ -214,134 +55,150 @@ function isPlanModeActive(ctx: HostContext, agent: HostAgent): boolean {
   }
 }
 
-function isTeamModeActive(ctx: HostContext, agent: HostAgent): boolean {
-  try {
-    const agentTeams = ctx.get?.('agentTeams') as
-      | { isEnabled?: (target: HostAgent) => boolean }
-      | undefined
-    return Boolean(agentTeams?.isEnabled?.(agent))
-  } catch {
-    return false
+function collectFacts(ctx: Context, agent: Agent): HostFacts {
+  return {
+    visibleTools: ctx.tools.getAll(agent).map((tool) => tool.name),
+    inheritedTools: ctx.tools.getAll().map((tool) => tool.name),
+    planActive: readPlanActive(ctx, agent),
   }
 }
 
-export interface ApplyWithEngineOptions {
-  engine?: AnchoredEngine
-  nativeOptions?: LoadNativeCoreOptions
+function warn(ctx: Context, message: string): void {
+  try {
+    const logger = ctx.logger?.('anchored-preset')
+    if (logger !== undefined) {
+      logger.warn(message)
+      return
+    }
+  } catch {
+    // Fall back to console if logger service is unavailable.
+  }
+  console.warn(message)
 }
 
-/** Mount `@harnessagent/anchored-preset` with an optional pre-built engine (used in unit tests). */
-export async function applyWithEngine(
-  ctx: HostContext,
-  rawConfig: PluginConfig = {},
-  options: ApplyWithEngineOptions = {},
+function executeDirective(
+  ctx: Context,
+  rt: AnchoredRuntimeBinding,
+  handles: Map<string, SessionHandles>,
+  agent: Agent,
+  directive: Directive,
+): void {
+  const sessionId = agent.session.id
+  let entry = handles.get(sessionId)
+
+  if (directive.releaseRestriction && entry !== undefined) {
+    entry.restriction?.()
+    entry.restriction = undefined
+  }
+
+  if (directive.restrictAllow !== null) {
+    entry ??= { agent }
+    handles.set(sessionId, entry)
+    entry.restriction?.()
+    entry.restriction = undefined
+    try {
+      entry.restriction = agent.ctx.tools.restrict({ allow: directive.restrictAllow })
+    } catch {
+      warn(ctx, 'anchored-preset: unable to restrict Turn-1 tools; falling back to full catalog')
+      const rollback = rt.reportRestrictFailed(sessionId)
+      if (rollback.suppressContexts === false) {
+        entry.suppression?.()
+        entry.suppression = undefined
+      }
+      return
+    }
+  }
+
+  if (directive.suppressContexts === true) {
+    entry ??= { agent }
+    handles.set(sessionId, entry)
+    entry.suppression ??= agent.ctx.systemPrompt.suppressRuntimeContext()
+  } else if (directive.suppressContexts === false && entry !== undefined) {
+    entry.suppression?.()
+    entry.suppression = undefined
+  }
+}
+
+/** Mount `@harnessagent/anchored-preset` with an optional pre-built runtime (used in tests). */
+export async function applyWithRuntime(
+  ctx: Context,
+  config: Config,
+  options: ApplyOptions = {},
 ): Promise<void> {
-  const config = resolveConfig(rawConfig)
-  const engine = options.engine ?? createAnchoredEngine(config, options.nativeOptions)
+  const preservedOrders = (
+    ['PLAN_POLICY', 'TEAM_POLICY', 'PTC_ONLY', 'STRUCTURED_OUTPUT'] as const
+  ).map((sectionName) => ctx.systemPrompt.getSectionOrder(sectionName))
+  const personaOrder = ctx.systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_PREFIX')
 
-  const stateSchema = z.object({
-    mode: z.enum(ANCHOR_MODES).nullable(),
-    promoted: z.boolean(),
-  })
+  const rt =
+    options.runtime ?? loadAnchoredRuntime(toCoreConfig(config, preservedOrders), options.nativeOptions)
+  const foldableTypes = new Set(rt.foldableEventTypes())
+  const liveTypes = new Set(rt.liveEventTypes())
 
-  const history = await ctx.sessionProjections.register<SessionAnchorState>({
+  const history = await ctx.sessionProjections.register<typeof PROJECTION_KEY, ProjectionState>({
     key: PROJECTION_KEY,
     stateVersion: PROJECTION_STATE_VERSION,
     stateSchema,
-    init: () => ({ mode: null, promoted: false }),
+    init: () => rt.projectionInit(),
     apply(state, event) {
-      if (!FOLDABLE_EVENT_TYPES.has(event.type)) return state
-      return engine.foldEvent(state, normalizeSessionEvent(event))
+      if (!foldableTypes.has(event.type)) return state
+      return rt.projectionApply(state, event) ?? state
     },
   })
 
-  const sessions = new Map<string, LiveSessionAnchor>()
+  const handles = new Map<string, SessionHandles>()
 
-  function applyCatalogRestriction(agent: HostAgent, state: LiveSessionAnchor): void {
-    state.release?.()
-    state.release = undefined
-    if (state.promoted) return
-
-    const availableTools = listAvailableTools(ctx.tools, agent)
-    const decision = engine.resolveCatalog({
-      mode: state.mode,
-      promoted: state.promoted,
-      availableTools,
-      planActive: isPlanModeActive(ctx, agent),
-      teamActive: isTeamModeActive(ctx, agent),
-    })
-    state.mode = decision.effectiveMode
-    if (decision.restrictAllow === null) return
-
+  function guard(label: string, fn: () => void): void {
     try {
-      const scopedTools = agent.ctx.get('tools')
-      if (scopedTools !== undefined) {
-        state.release = scopedTools.restrict({ allow: decision.restrictAllow })
-      }
-    } catch {
-      ctx.logger?.warn?.('anchored-preset: unable to restrict Turn-1 tools; falling back to full catalog')
+      fn()
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error)
+      warn(ctx, `anchored-preset: ${label} failed: ${detail}`)
     }
   }
 
-  function classifyClaimedMessage(claimed: HostUserMessage | undefined): AnchorMode | null {
-    if (claimed === undefined) return null
-    const { sourceKind, text } = extractMessageText(claimed)
-    if (sourceKind !== 'user') return null
-    const trimmed = text.trim()
-    if (trimmed.length === 0) return null
-    return engine.classify(trimmed).mode
-  }
-
-  function prepare(agent: HostAgent, claimed?: HostUserMessage): void {
-    const session = agent.session
-    const existing = sessions.get(session.id)
+  function prepare(agent: Agent, claimed?: object): void {
+    const existing = handles.get(agent.session.id)
     if (existing !== undefined) {
       existing.agent = agent
-      return
     }
-    const previous = history.stateOf(session)
-    const mode = previous.mode ?? classifyClaimedMessage(claimed)
-    if (mode === null) return
-
-    const live: LiveSessionAnchor = {
-      agent,
-      mode,
-      promoted: previous.promoted,
+    const persisted = history.stateOf(agent.session)
+    const facts = collectFacts(ctx, agent)
+    const directive = rt.prepare(agent.session.id, persisted, claimed ?? null, facts)
+    if (
+      directive.effectiveMode !== null ||
+      directive.restrictAllow !== null ||
+      directive.suppressContexts !== null
+    ) {
+      if (!handles.has(agent.session.id)) {
+        handles.set(agent.session.id, { agent })
+      }
+      executeDirective(ctx, rt, handles, agent, directive)
     }
-    sessions.set(session.id, live)
-    applyCatalogRestriction(agent, live)
   }
 
   ctx.on('agent/created', ({ agent }) => {
-    prepare(agent)
+    guard('agent/created', () => prepare(agent))
   })
 
   ctx.on('agent/inbox/claimed', ({ agent, message }) => {
-    prepare(agent, message)
+    guard('agent/inbox/claimed', () => prepare(agent, message))
   })
 
   ctx.on(
     'session/event',
-    (session, event) => {
-      const state = sessions.get(session.id)
-      if (state === undefined || state.promoted) return
-
-      if (event.type === 'plan/mode' || event.type === 'team/mode') {
-        applyCatalogRestriction(state.agent, state)
-        return
-      }
-
-      if (!FOLDABLE_EVENT_TYPES.has(event.type)) return
-      const next = engine.foldEvent(
-        { mode: state.mode, promoted: state.promoted },
-        normalizeSessionEvent(event),
-      )
-      if (next.mode !== null) state.mode = next.mode
-      if (next.promoted) {
-        state.release?.()
-        state.release = undefined
-        state.promoted = true
-      }
+    (session: Session, event: SessionEvent) => {
+      if (!liveTypes.has(event.type)) return
+      const entry = handles.get(session.id)
+      if (entry === undefined) return
+      guard(`session/event(${event.type})`, () => {
+        const outcome = rt.onSessionEvent(session.id, event)
+        executeDirective(ctx, rt, handles, entry.agent, outcome.directive)
+        if (outcome.needsFacts) {
+          const directive = rt.reevaluate(session.id, collectFacts(ctx, entry.agent))
+          executeDirective(ctx, rt, handles, entry.agent, directive)
+        }
+      })
     },
     { global: true },
   )
@@ -349,45 +206,54 @@ export async function applyWithEngine(
   ctx.on(
     'agent/disposed',
     ({ agent }) => {
-      const state = sessions.get(agent.session.id)
-      state?.release?.()
-      sessions.delete(agent.session.id)
+      guard('agent/disposed', () => {
+        const directive = rt.disposeSession(agent.session.id)
+        executeDirective(ctx, rt, handles, agent, directive)
+        handles.delete(agent.session.id)
+      })
     },
     { global: true },
   )
 
-  ctx.effect(() => () => {
-    for (const state of sessions.values()) {
-      state.release?.()
-    }
-    sessions.clear()
-  }, 'anchored-preset: release restrictions')
-
-  ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
+  ctx.on('system-prompt/assemble', async (_assembly: PromptAssembly, context, next) => {
     const assembled = await next()
-    const sessionId = context.agent?.session.id ?? context.session?.id
-    if (sessionId === undefined) return assembled
-    const state = sessions.get(sessionId)
-    if (state === undefined || (!state.promoted && state.release === undefined)) {
-      return assembled
+    const agent = context.agent
+    if (agent === undefined) return assembled
+
+    const modelId = context.modelSelection?.model ?? agent.options.model
+    const plan = rt.assemblePrompt(agent.session.id, modelId, assembled.sections)
+    if (plan === null) return assembled
+
+    const personaSection: AssembledSection = {
+      name: 'anchored-persona',
+      order: personaOrder,
+      text: plan.personaText,
+      interpolate: false,
     }
-    const modelId = context.modelSelection?.model ?? context.agent?.options?.model
-    const sections = engine.assemblePrompt({
-      mode: state.mode,
-      promoted: state.promoted,
-      restricted: state.release !== undefined,
-      ...(modelId === undefined ? {} : { modelId }),
-      sections: assembled.sections,
-    })
+    const kept: AssembledSection[] = []
+    for (const index of plan.keep) {
+      const section = assembled.sections[index]
+      if (section !== undefined) {
+        kept.push(section)
+      }
+    }
     return {
       ...assembled,
-      sections,
-      contexts: config.clearOptionalContexts ? [] : assembled.contexts,
+      sections: [personaSection, ...kept],
     }
   })
+
+  ctx.effect(() => () => {
+    for (const entry of handles.values()) {
+      entry.restriction?.()
+      entry.suppression?.()
+    }
+    handles.clear()
+    rt.dispose()
+  }, 'anchored-preset: release restrictions and native runtime')
 }
 
 /** Standard Cordis plugin entrypoint. */
-export async function apply(ctx: HostContext, config: PluginConfig = {}): Promise<void> {
-  await applyWithEngine(ctx, config)
+export async function apply(ctx: Context, config: Config): Promise<void> {
+  await applyWithRuntime(ctx, config)
 }

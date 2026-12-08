@@ -1,6 +1,6 @@
 {
   "name": "@harnessagent/anchored-preset",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "sideEffects": false,
@@ -12,11 +12,6 @@
       "types": "./lib/index.d.ts",
       "import": "./lib/index.js",
       "default": "./lib/index.js"
-    },
-    "./native": {
-      "types": "./lib/native.d.ts",
-      "import": "./lib/native.js",
-      "default": "./lib/native.js"
     },
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json",
@@ -34,7 +29,7 @@
   ],
   "engines": {
     "node": "^22.19.0 || >=24.0.0",
-    "dsh": ">=0.2.2-rc.1 <0.3"
+    "dsh": ">=0.2.3-alpha.4 <0.3"
   },
   "packageManager": "pnpm@11.28.5",
   "keywords": [
@@ -60,16 +55,37 @@
     "build:native": "node scripts/build-native.mjs",
     "build:ts": "node scripts/build-ts.mjs",
     "typecheck": "tsc -p tsconfig.test.json --noEmit",
-    "test": "vitest run"
+    "lint": "oxlint src test scripts",
+    "test": "vitest run",
+    "test:native": "vitest run test/contract",
+    "test:shell": "vitest run test/shell",
+    "package:check": "node scripts/package-check.mjs"
+  },
+  "dependencies": {
+    "@deepseek-ai/schemastery": "^3.19.0"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": ">=4.0.1-rc.1 <5",
+    "@deepseek-ai/cordis": ">=4.2.0-alpha.3 <5",
+    "@deepseek-ai/dsh-agent": "*",
+    "@deepseek-ai/dsh-session": "*",
+    "@deepseek-ai/dsh-session-projection": "*",
+    "@deepseek-ai/dsh-system-prompt": "*",
+    "@deepseek-ai/dsh-tools": "*",
     "zod": "*"
   },
   "devDependencies": {
+    "@deepseek-ai/cordis": "~4.2.0-alpha.3",
+    "@deepseek-ai/dsh-agent": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-plan-mode": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-session": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-session-projection": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-system-prompt": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-tools": "0.2.3-alpha.4",
     "@types/node": "^24.0.0",
+    "@vitest/coverage-v8": "^4.1.8",
+    "oxlint": "^1",
     "typescript": "^6.0.3",
     "vitest": "^4.1.8",
-    "zod": "^4.0.0"
+    "zod": "4.6.6"
   }
 }

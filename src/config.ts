@@ -1,94 +1,63 @@
 /**
- * Runtime configuration for `@harnessagent/anchored-preset`.
+ * Schemastery configuration schema and CoreConfig v2 serializer for `@harnessagent/anchored-preset`.
  */
 
-export const CONFIG_SCHEMA_VERSION = 1
+import Schema from '@deepseek-ai/schemastery'
+
+export const CONFIG_SCHEMA_VERSION = 2
 
 export const DEFAULT_MAX_CLASSIFY_BYTES = 32_768
 export const MIN_MAX_CLASSIFY_BYTES = 256
 export const MAX_MAX_CLASSIFY_BYTES = 1_048_576
 
-/** Optional user/preset configuration accepted by `apply(ctx, config)`. */
-export interface PluginConfig {
-  /** Promote the session to the full catalog on `turn/end` even if Turn 1 called zero tools (default: `true`). */
-  promoteOnTurnEnd?: boolean
-  /** Preserve `plan:policy`, `plan:status`, `team:policy`, `complete`, and `retire` sections on Turn 1 (default: `true`). */
-  preserveGuardrailSections?: boolean
-  /** Clear optional non-required runtime contexts (`SystemPrompt.refreshContext` keeps required contexts; default: `true`). */
-  clearOptionalContexts?: boolean
-  /** Maximum UTF-8 bytes inspected from the first user prompt during classification (default: `32768`). */
-  maxClassifyBytes?: number
+/** User-facing plugin configuration validated by Cordis via Schemastery. */
+export interface Config {
+  /** Promote the session to the full catalog on `turn/end` even if Turn 1 called zero tools. */
+  promoteOnTurnEnd: boolean
+  /** Preserve `plan:*`, `team:*`, PTC, structured-output, `complete`, `replacement`, and `retire` sections on Turn 1. */
+  preserveGuardrailSections: boolean
+  /** Suppress optional dynamic runtime contexts via `suppressRuntimeContext()` once anchored. */
+  clearOptionalContexts: boolean
+  /** Maximum UTF-8 bytes inspected from the first user prompt during classification. */
+  maxClassifyBytes: number
 }
 
-/** Validated plugin configuration with defaults materialized. */
-export interface ResolvedConfig {
-  readonly promoteOnTurnEnd: boolean
-  readonly preserveGuardrailSections: boolean
-  readonly clearOptionalContexts: boolean
-  readonly maxClassifyBytes: number
-}
+export const Config: Schema<Config> = Schema.object({
+  promoteOnTurnEnd: Schema.boolean()
+    .default(true)
+    .description('Promote the session to the full tool catalog on turn/end even if Turn 1 executed zero tool calls.'),
+  preserveGuardrailSections: Schema.boolean()
+    .default(true)
+    .description('Preserve plan, team, PTC, structured-output, and retirement guardrail sections during Turn-1 anchoring.'),
+  clearOptionalContexts: Schema.boolean()
+    .default(true)
+    .description('Suppress optional dynamic runtime contexts once anchored while keeping required contexts.'),
+  maxClassifyBytes: Schema.natural()
+    .min(MIN_MAX_CLASSIFY_BYTES)
+    .max(MAX_MAX_CLASSIFY_BYTES)
+    .default(DEFAULT_MAX_CLASSIFY_BYTES)
+    .description('Maximum UTF-8 prefix bytes inspected from the first user message during classification.'),
+})
 
-/** Exact JSON contract consumed by Rust `CoreConfig::from_json`. */
+/** Exact JSON contract consumed by Rust `CoreConfig::from_json` (v2). */
 export interface CoreConfigJson {
-  readonly schemaVersion: 1
+  readonly schemaVersion: 2
   readonly promoteOnTurnEnd: boolean
   readonly preserveGuardrailSections: boolean
+  readonly suppressOptionalContexts: boolean
   readonly maxClassifyBytes: number
+  readonly preservedSectionOrders: readonly number[]
 }
 
-/** Validate raw plugin configuration and apply defaults. */
-export function resolveConfig(raw: PluginConfig | undefined = {}): ResolvedConfig {
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
-    throw new TypeError('anchored-preset config must be a plain object')
-  }
-  const allowedKeys = new Set([
-    'promoteOnTurnEnd',
-    'preserveGuardrailSections',
-    'clearOptionalContexts',
-    'maxClassifyBytes',
-  ])
-  for (const key of Object.keys(raw)) {
-    if (!allowedKeys.has(key)) {
-      throw new Error(`anchored-preset config has unknown key "${key}"`)
-    }
-  }
-  const promoteOnTurnEnd = raw.promoteOnTurnEnd ?? true
-  if (typeof promoteOnTurnEnd !== 'boolean') {
-    throw new TypeError('anchored-preset config.promoteOnTurnEnd must be a boolean')
-  }
-  const preserveGuardrailSections = raw.preserveGuardrailSections ?? true
-  if (typeof preserveGuardrailSections !== 'boolean') {
-    throw new TypeError('anchored-preset config.preserveGuardrailSections must be a boolean')
-  }
-  const clearOptionalContexts = raw.clearOptionalContexts ?? true
-  if (typeof clearOptionalContexts !== 'boolean') {
-    throw new TypeError('anchored-preset config.clearOptionalContexts must be a boolean')
-  }
-  const maxClassifyBytes = raw.maxClassifyBytes ?? DEFAULT_MAX_CLASSIFY_BYTES
-  if (
-    typeof maxClassifyBytes !== 'number' ||
-    !Number.isSafeInteger(maxClassifyBytes) ||
-    maxClassifyBytes < MIN_MAX_CLASSIFY_BYTES ||
-    maxClassifyBytes > MAX_MAX_CLASSIFY_BYTES
-  ) {
-    throw new RangeError(
-      `anchored-preset config.maxClassifyBytes must be an integer within ${MIN_MAX_CLASSIFY_BYTES}..=${MAX_MAX_CLASSIFY_BYTES}`,
-    )
-  }
-  return {
-    promoteOnTurnEnd,
-    preserveGuardrailSections,
-    clearOptionalContexts,
-    maxClassifyBytes,
-  }
-}
-
-/** Convert a validated TypeScript config into the Rust `CoreConfig` JSON payload. */
-export function toCoreConfig(config: ResolvedConfig): CoreConfigJson {
-  return {
+/** Serialize validated Schemastery config and host-resolved section orders into CoreConfig v2 JSON. */
+export function toCoreConfig(config: Config, preservedSectionOrders: readonly number[]): string {
+  const payload: CoreConfigJson = {
     schemaVersion: CONFIG_SCHEMA_VERSION,
     promoteOnTurnEnd: config.promoteOnTurnEnd,
     preserveGuardrailSections: config.preserveGuardrailSections,
+    suppressOptionalContexts: config.clearOptionalContexts,
     maxClassifyBytes: config.maxClassifyBytes,
+    preservedSectionOrders: [...preservedSectionOrders],
   }
+  return JSON.stringify(payload)
 }

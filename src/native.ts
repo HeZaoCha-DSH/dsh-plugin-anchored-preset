@@ -1,14 +1,16 @@
 /**
- * Native N-API addon loader and typed JSON bridge for `anchored_core.node`.
+ * Native N-API addon loader and typed binding contract for `anchored_core.node`.
  */
 
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { toCoreConfig, type ResolvedConfig } from './config.js'
 
 const PACKAGE_ROOT = fileURLToPath(new URL('../', import.meta.url))
+
+/** Native ABI version expected by this TypeScript shell. */
+export const EXPECTED_ABI_VERSION = 2
 
 /** Canonical task anchor modes produced by the Rust classifier. */
 export const ANCHOR_MODES = [
@@ -24,80 +26,77 @@ export const ANCHOR_MODES = [
 
 export type AnchorMode = (typeof ANCHOR_MODES)[number]
 
-export interface ClassificationReport {
-  readonly mode: AnchorMode
-  readonly specScore: number
-  readonly reactScore: number
-  readonly planScore: number
-  readonly webScore: number
-  readonly officeScore: number
-  readonly orchestrationScore: number
-  readonly interactiveScore: number
-}
-
-export interface SessionAnchorState {
+export interface ProjectionState {
   readonly mode: AnchorMode | null
   readonly promoted: boolean
 }
 
-export interface SessionEventInput {
-  readonly eventType: string
-  readonly sourceKind?: string | null
-  readonly text?: string | null
+export interface HostFacts {
+  readonly visibleTools: string[]
+  readonly inheritedTools: string[]
+  readonly planActive: boolean
 }
 
-export interface CatalogRequest {
-  readonly mode: AnchorMode
-  readonly promoted: boolean
-  readonly availableTools: readonly string[]
-  readonly planActive?: boolean
-  readonly teamActive?: boolean
-}
-
-export interface CatalogDecision {
+export interface Directive {
+  readonly releaseRestriction: boolean
   readonly restrictAllow: string[] | null
-  readonly effectiveMode: AnchorMode
-  readonly shell: string | null
+  readonly suppressContexts: boolean | null
+  readonly effectiveMode: AnchorMode | null
   readonly fallbackReason: string | null
 }
 
-export interface PromptSectionItem {
+export interface EventOutcome {
+  readonly directive: Directive
+  readonly needsFacts: boolean
+}
+
+export interface SectionInput {
   readonly name: string
-  readonly order: number
+  readonly order?: number
   readonly text: string
-  readonly interpolate?: boolean
   readonly complete?: boolean
   readonly replacement?: string
   readonly retire?: boolean
 }
 
-export interface PromptAssembleRequest {
-  readonly mode: AnchorMode
-  readonly promoted: boolean
-  readonly restricted: boolean
-  readonly modelId?: string
-  readonly sections: readonly PromptSectionItem[]
+export interface PromptPlan {
+  readonly personaText: string
+  readonly keep: number[]
 }
 
-/** Raw class exported by `anchored_core.node`. */
-export interface RawAnchoredCore {
-  classify(text: string): string
-  foldEvent(stateJson: string, eventJson: string): string
-  resolveCatalog(requestJson: string): string
-  assemblePrompt(requestJson: string): string
+/** Typed N-API binding exported by `anchored_core.node` (`AnchoredRuntime`). */
+export interface AnchoredRuntimeBinding {
+  abiVersion(): number
   coreVersion(): string
+  foldableEventTypes(): string[]
+  liveEventTypes(): string[]
+  projectionInit(): ProjectionState
+  projectionApply(state: ProjectionState, event: object): ProjectionState | null
+  prepare(
+    sessionId: string,
+    persisted: ProjectionState,
+    claimed: object | null | undefined,
+    facts: HostFacts,
+  ): Directive
+  onSessionEvent(sessionId: string, event: object): EventOutcome
+  reevaluate(sessionId: string, facts: HostFacts): Directive
+  reportRestrictFailed(sessionId: string): Directive
+  disposeSession(sessionId: string): Directive
+  assemblePrompt(
+    sessionId: string,
+    modelId: string | null | undefined,
+    sections: readonly SectionInput[],
+  ): PromptPlan | null
+  dispose(): void
 }
 
-/** Typed wrapper over `RawAnchoredCore`. */
-export interface AnchoredEngine {
-  classify(text: string): ClassificationReport
-  foldEvent(state: SessionAnchorState, event: SessionEventInput): SessionAnchorState
-  resolveCatalog(request: CatalogRequest): CatalogDecision
-  assemblePrompt(request: PromptAssembleRequest): PromptSectionItem[]
-  coreVersion(): string
-}
-
-export type NativeUnavailableReason = 'missing' | 'load-failed' | 'invalid-module' | 'invalid-config' | 'init-failed'
+export type NativeUnavailableReason =
+  | 'missing'
+  | 'load-failed'
+  | 'invalid-module'
+  | 'abi-mismatch'
+  | 'invalid-config'
+  | 'init-failed'
 
 export class NativeUnavailableError extends Error {
   readonly expectedPath: string
@@ -138,20 +137,26 @@ export function resolveNativeModulePath(
 
 export const NATIVE_MODULE_PATH: string = resolveNativeModulePath()
 
-export function loadRawNativeCore(configJson: string, options: LoadNativeCoreOptions = {}): RawAnchoredCore {
+/** Load and validate the native `AnchoredRuntime` addon (no silent JS fallback). */
+export function loadAnchoredRuntime(
+  configJson: string,
+  options: LoadNativeCoreOptions = {},
+): AnchoredRuntimeBinding {
   const platform = options.platform ?? process.platform
   const arch = options.arch ?? process.arch
   const platformArch = nativePlatformArch(platform, arch)
   const modulePath = options.modulePath ?? resolveNativeModulePath(platform, arch)
-  const Core = loadCoreConstructor(modulePath, platformArch)
+  const RuntimeCtor = loadRuntimeConstructor(modulePath, platformArch)
+
+  let runtime: AnchoredRuntimeBinding
   try {
-    return new Core(configJson)
+    runtime = new RuntimeCtor(configJson)
   } catch (error) {
     const configRejected = error instanceof Error && error.message.startsWith('AnchoredError:invalid_request:')
     throw new NativeUnavailableError(
       configRejected
-        ? `anchored-preset native core rejected configuration (${platformArch}): ${boundedMessage(error)}`
-        : `anchored-preset native core failed to initialize (${platformArch}): ${boundedMessage(error)}`,
+        ? `anchored-preset native runtime rejected configuration (${platformArch}): ${boundedMessage(error)}`
+        : `anchored-preset native runtime failed to initialize (${platformArch}): ${boundedMessage(error)}`,
       {
         expectedPath: modulePath,
         platformArch,
@@ -160,33 +165,33 @@ export function loadRawNativeCore(configJson: string, options: LoadNativeCoreOpt
       },
     )
   }
-}
 
-export function createAnchoredEngine(config: ResolvedConfig, options: LoadNativeCoreOptions = {}): AnchoredEngine {
-  const raw = loadRawNativeCore(JSON.stringify(toCoreConfig(config)), options)
-  return {
-    classify(text: string): ClassificationReport {
-      return JSON.parse(raw.classify(text)) as ClassificationReport
-    },
-    foldEvent(state: SessionAnchorState, event: SessionEventInput): SessionAnchorState {
-      return JSON.parse(raw.foldEvent(JSON.stringify(state), JSON.stringify(event))) as SessionAnchorState
-    },
-    resolveCatalog(request: CatalogRequest): CatalogDecision {
-      return JSON.parse(raw.resolveCatalog(JSON.stringify(request))) as CatalogDecision
-    },
-    assemblePrompt(request: PromptAssembleRequest): PromptSectionItem[] {
-      return JSON.parse(raw.assemblePrompt(JSON.stringify(request))) as PromptSectionItem[]
-    },
-    coreVersion(): string {
-      return raw.coreVersion()
-    },
+  let actualAbi: number | undefined
+  try {
+    actualAbi = typeof runtime.abiVersion === 'function' ? runtime.abiVersion() : undefined
+  } catch {
+    actualAbi = undefined
   }
+  if (actualAbi !== EXPECTED_ABI_VERSION) {
+    try {
+      runtime.dispose?.()
+    } catch {
+      // Ignore cleanup errors on mismatched addon.
+    }
+    throw new NativeUnavailableError(
+      `anchored-preset native addon ABI mismatch (${platformArch}): expected ${EXPECTED_ABI_VERSION}, ` +
+        `got ${String(actualAbi)}. Run \`pnpm build:native\` to rebuild the native addon.`,
+      { expectedPath: modulePath, platformArch, reason: 'abi-mismatch' },
+    )
+  }
+
+  return runtime
 }
 
-function loadCoreConstructor(
+function loadRuntimeConstructor(
   modulePath: string,
   platformArch: string,
-): new (configJson: string) => RawAnchoredCore {
+): new (configJson: string) => AnchoredRuntimeBinding {
   if (!existsSync(modulePath)) {
     throw new NativeUnavailableError(
       `anchored-preset native addon is not built: expected ${modulePath} for ${platformArch}. ` +
@@ -204,27 +209,27 @@ function loadCoreConstructor(
       { expectedPath: modulePath, platformArch, reason: 'load-failed', cause: error },
     )
   }
-  const Core = findCoreConstructor(loaded)
-  if (Core === undefined) {
+  const RuntimeCtor = findRuntimeConstructor(loaded)
+  if (RuntimeCtor === undefined) {
     throw new NativeUnavailableError(
-      `anchored-preset native addon loaded from ${modulePath} does not export AnchoredCore`,
+      `anchored-preset native addon loaded from ${modulePath} does not export AnchoredRuntime`,
       { expectedPath: modulePath, platformArch, reason: 'invalid-module' },
     )
   }
-  return Core
+  return RuntimeCtor
 }
 
-function findCoreConstructor(loaded: unknown): (new (configJson: string) => RawAnchoredCore) | undefined {
+function findRuntimeConstructor(loaded: unknown): (new (configJson: string) => AnchoredRuntimeBinding) | undefined {
   if (typeof loaded !== 'object' || loaded === null) return undefined
   const record = loaded as Record<string, unknown>
-  if (typeof record['AnchoredCore'] === 'function') {
-    return record['AnchoredCore'] as new (configJson: string) => RawAnchoredCore
+  if (typeof record['AnchoredRuntime'] === 'function') {
+    return record['AnchoredRuntime'] as new (configJson: string) => AnchoredRuntimeBinding
   }
   const def = record['default']
   if (typeof def === 'object' && def !== null) {
-    const nested = (def as Record<string, unknown>)['AnchoredCore']
+    const nested = (def as Record<string, unknown>)['AnchoredRuntime']
     if (typeof nested === 'function') {
-      return nested as new (configJson: string) => RawAnchoredCore
+      return nested as new (configJson: string) => AnchoredRuntimeBinding
     }
   }
   return undefined
