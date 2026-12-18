@@ -28,6 +28,8 @@ fn read_source_kind(obj: &Object<'_>) -> Option<String> {
     source.get::<String>("kind").ok().flatten()
 }
 
+const MAX_CONTENT_BLOCKS: u32 = 256;
+
 /// Tolerantly extract `{ sourceKind, text }` from a `UserMessage` or claimed inbox payload.
 pub fn extract_message_view(raw: &Object<'_>, max_bytes: usize) -> MessageView {
     let nested = raw.get::<Object<'_>>("message").ok().flatten();
@@ -37,7 +39,8 @@ pub fn extract_message_view(raw: &Object<'_>, max_bytes: usize) -> MessageView {
 
     let mut text = String::new();
     if let Some(content) = target.get::<Array<'_>>("content").ok().flatten() {
-        for idx in 0..content.len() {
+        let block_limit = content.len().min(MAX_CONTENT_BLOCKS);
+        for idx in 0..block_limit {
             if text.len() >= max_bytes {
                 break;
             }

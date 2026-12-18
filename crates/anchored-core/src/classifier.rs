@@ -5,6 +5,8 @@
 //! `web_research`, `office_doc`, `orchestration`, `interactive_ops`) so first-turn
 //! tool restrictions never starve non-coding or multi-agent requests.
 
+use std::sync::LazyLock;
+
 use serde::{Deserialize, Serialize};
 
 /// Canonical task anchor modes persisted in session projection state.
@@ -218,8 +220,12 @@ const OFFICE_CUES: &[(&str, u32)] = &[
     ("电子表格", 4),
     ("生成pdf", 4),
     ("导出pdf", 4),
+    ("document_render", 5),
+    ("document_convert", 5),
+    ("document_recalculate", 5),
     ("office_render", 5),
     ("office_convert", 5),
+    ("office_recalculate", 5),
     ("office_recalc", 5),
     ("powerpoint", 5),
     ("spreadsheet", 4),
@@ -274,49 +280,137 @@ fn is_ascii_word_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_'
 }
 
-/// Count non-overlapping matches of `needle` in lowercased `haystack`.
-///
-/// Pure ASCII alphabetic needles enforce word boundaries so `"fix"` matches
-/// `"fix bug"` and `"fix:"` without false-matching `"prefix"` or `"fixture"`.
-/// CJK, punctuation, URL-scheme (`https://`), and extension (`.docx`) needles
-/// match as substrings.
-fn count_cue_hits(haystack_lower: &str, needle: &str) -> u32 {
-    if needle.is_empty() || haystack_lower.len() < needle.len() {
-        return 0;
-    }
-    let enforce_word_boundary = needle
-        .bytes()
-        .all(|b| b.is_ascii_alphabetic() || b == b' ' || b == b'_');
-    let bytes = haystack_lower.as_bytes();
-    let mut count = 0_u32;
-    let mut offset = 0_usize;
-    while let Some(pos) = haystack_lower[offset..].find(needle) {
-        let start = offset + pos;
-        let end = start + needle.len();
-        let boundary_ok = if enforce_word_boundary {
-            let left_ok = start == 0 || !is_ascii_word_byte(bytes[start - 1]);
-            let right_ok = end == bytes.len() || !is_ascii_word_byte(bytes[end]);
-            left_ok && right_ok
-        } else {
-            true
-        };
-        if boundary_ok {
-            count = count.saturating_add(1);
-        }
-        offset = end;
-    }
-    count
+#[derive(Clone, Copy)]
+enum ScoreBucket {
+    Spec,
+    React,
+    Plan,
+    Web,
+    Office,
+    Orchestration,
+    Interactive,
 }
 
-fn score_table(haystack_lower: &str, table: &[(&str, u32)]) -> u32 {
-    let mut total = 0_u32;
-    for &(cue, weight) in table {
-        let hits = count_cue_hits(haystack_lower, cue);
-        if hits > 0 {
-            total = total.saturating_add(hits.saturating_mul(weight));
+struct CompiledCue {
+    id: usize,
+    bucket: ScoreBucket,
+    second_byte: u8,
+    needle: &'static [u8],
+    weight: u32,
+    enforce_word_boundary: bool,
+}
+
+struct CueIndex {
+    total_cues: usize,
+    by_first_byte: [Vec<CompiledCue>; 256],
+}
+
+static CUE_INDEX: LazyLock<CueIndex> = LazyLock::new(|| {
+    const EMPTY: Vec<CompiledCue> = Vec::new();
+    let mut by_first_byte = [EMPTY; 256];
+    let mut total_cues = 0_usize;
+
+    let groups: [(ScoreBucket, &[(&'static str, u32)]); 7] = [
+        (ScoreBucket::Spec, SPEC_CUES),
+        (ScoreBucket::React, REACT_CUES),
+        (ScoreBucket::Plan, PLAN_CUES),
+        (ScoreBucket::Web, WEB_CUES),
+        (ScoreBucket::Office, OFFICE_CUES),
+        (ScoreBucket::Orchestration, ORCHESTRATION_CUES),
+        (ScoreBucket::Interactive, INTERACTIVE_CUES),
+    ];
+
+    for (bucket, table) in groups {
+        for &(cue, weight) in table {
+            let needle = cue.as_bytes();
+            if needle.len() < 2 {
+                continue;
+            }
+            let enforce_word_boundary = needle
+                .iter()
+                .all(|b| b.is_ascii_alphabetic() || *b == b' ' || *b == b'_');
+            let id = total_cues;
+            total_cues += 1;
+            by_first_byte[usize::from(needle[0])].push(CompiledCue {
+                id,
+                bucket,
+                second_byte: needle[1],
+                needle,
+                weight,
+                enforce_word_boundary,
+            });
         }
     }
-    total
+
+    CueIndex {
+        total_cues,
+        by_first_byte,
+    }
+});
+
+#[derive(Default)]
+struct ScoreTotals {
+    spec: u32,
+    react: u32,
+    plan: u32,
+    web: u32,
+    office: u32,
+    orchestration: u32,
+    interactive: u32,
+}
+
+impl ScoreTotals {
+    fn add(&mut self, bucket: ScoreBucket, weight: u32) {
+        let slot = match bucket {
+            ScoreBucket::Spec => &mut self.spec,
+            ScoreBucket::React => &mut self.react,
+            ScoreBucket::Plan => &mut self.plan,
+            ScoreBucket::Web => &mut self.web,
+            ScoreBucket::Office => &mut self.office,
+            ScoreBucket::Orchestration => &mut self.orchestration,
+            ScoreBucket::Interactive => &mut self.interactive,
+        };
+        *slot = slot.saturating_add(weight);
+    }
+}
+
+/// Single-pass bucketed cue scanner matching exact per-cue non-overlapping semantics.
+fn scan_all_cues(haystack_lower: &str) -> ScoreTotals {
+    let index = &*CUE_INDEX;
+    let bytes = haystack_lower.as_bytes();
+    let mut next_allowed = vec![0_usize; index.total_cues];
+    let mut totals = ScoreTotals::default();
+
+    for start in 0..bytes.len().saturating_sub(1) {
+        let candidates = &index.by_first_byte[usize::from(bytes[start])];
+        if candidates.is_empty() {
+            continue;
+        }
+        let second = bytes[start + 1];
+        let rest = &bytes[start..];
+        for cue in candidates {
+            if cue.second_byte != second
+                || start < next_allowed[cue.id]
+                || !rest.starts_with(cue.needle)
+            {
+                continue;
+            }
+            let end = start + cue.needle.len();
+            next_allowed[cue.id] = end;
+            let boundary_ok = if cue.enforce_word_boundary {
+                let left_ok = start == 0 || !is_ascii_word_byte(bytes[start - 1]);
+                let right_ok = end == bytes.len() || !is_ascii_word_byte(bytes[end]);
+                left_ok && right_ok
+            } else {
+                true
+            };
+            if boundary_ok {
+                totals.add(cue.bucket, cue.weight);
+            }
+        }
+    }
+
+    totals
 }
 
 /// Classify a user prompt with detailed per-intent scores.
@@ -335,14 +429,17 @@ pub fn classify_detailed(text: &str, max_bytes: usize) -> ClassificationReport {
         };
     }
 
-    let lower = bounded.to_lowercase();
-    let spec_score = score_table(&lower, SPEC_CUES);
-    let react_score = score_table(&lower, REACT_CUES);
-    let plan_score = score_table(&lower, PLAN_CUES);
-    let web_score = score_table(&lower, WEB_CUES);
-    let office_score = score_table(&lower, OFFICE_CUES);
-    let orchestration_score = score_table(&lower, ORCHESTRATION_CUES);
-    let interactive_score = score_table(&lower, INTERACTIVE_CUES);
+    // Cues contain only ASCII lowercase letters and caseless CJK characters, so
+    // ASCII lowercasing preserves exact cue semantics without Unicode table lookups.
+    let lower = bounded.to_ascii_lowercase();
+    let totals = scan_all_cues(&lower);
+    let spec_score = totals.spec;
+    let react_score = totals.react;
+    let plan_score = totals.plan;
+    let web_score = totals.web;
+    let office_score = totals.office;
+    let orchestration_score = totals.orchestration;
+    let interactive_score = totals.interactive;
 
     // Specialized capability anchors require a clear threshold (>= 4) and must
     // strictly beat competing capability and coding anchors so ordinary coding
@@ -451,6 +548,13 @@ mod tests {
         );
         assert_eq!(
             classify_task(
+                "Use document_render and document_convert to inspect report",
+                DEFAULT_MAX_CLASSIFY_BYTES
+            ),
+            AnchorMode::OfficeDoc
+        );
+        assert_eq!(
+            classify_task(
                 "开启子智能体并行委派审查前端和后端模块",
                 DEFAULT_MAX_CLASSIFY_BYTES
             ),
@@ -489,6 +593,81 @@ mod tests {
             assert!(prefix.len() <= limit);
             assert!(text.starts_with(prefix));
             let _ = classify_task(&text, limit.max(1));
+        }
+    }
+
+    #[test]
+    fn large_payload_classification_respects_bounds() {
+        let _ = classify_task("warmup", 16);
+        let mut p32k = "请帮我修复 ".to_owned();
+        while p32k.len() < 32_768 {
+            p32k.push_str("alpha beta gamma delta ");
+        }
+        let mut p1m = "请帮我使用 document_render 生成报告 ".to_owned();
+        while p1m.len() < 1_048_576 {
+            p1m.push_str("neutral context filler words here ");
+        }
+
+        let t1 = std::time::Instant::now();
+        let m1 = classify_task(&p32k, 32_768);
+        let d1 = t1.elapsed();
+
+        let t2 = std::time::Instant::now();
+        let m2 = classify_task(&p1m, 1_048_576);
+        let d2 = t2.elapsed();
+
+        assert_eq!(m1, AnchorMode::SpecFix);
+        assert_eq!(m2, AnchorMode::OfficeDoc);
+        eprintln!("classify timing: 32KiB={d1:?}, 1MiB={d2:?}");
+    }
+
+    #[test]
+    fn single_pass_scanner_matches_reference_substring_scan() {
+        fn ref_count(haystack: &str, needle: &str) -> u32 {
+            let enforce = needle
+                .bytes()
+                .all(|b| b.is_ascii_alphabetic() || b == b' ' || b == b'_');
+            let bytes = haystack.as_bytes();
+            let mut count = 0_u32;
+            let mut offset = 0;
+            while let Some(pos) = haystack[offset..].find(needle) {
+                let start = offset + pos;
+                let end = start + needle.len();
+                let ok = !enforce
+                    || ((start == 0 || !super::is_ascii_word_byte(bytes[start - 1]))
+                        && (end == bytes.len() || !super::is_ascii_word_byte(bytes[end])));
+                if ok {
+                    count += 1;
+                }
+                offset = end;
+            }
+            count
+        }
+        fn ref_score(h: &str, t: &[(&str, u32)]) -> u32 {
+            t.iter().map(|&(c, w)| ref_count(h, c) * w).sum()
+        }
+
+        let samples = [
+            "prefix fixture build build! https://x.com/doc.docx office_render_document_render",
+            "修复修复报错 /plan design a plan only_plan_mode subagent_fork workflow ralph",
+            "开发新项目 create scaffold computer_use worktree_create git worktree",
+        ];
+        for s in samples {
+            let report = super::classify_detailed(s, 4096);
+            let low = s.to_ascii_lowercase();
+            assert_eq!(report.spec_score, ref_score(&low, super::SPEC_CUES));
+            assert_eq!(report.react_score, ref_score(&low, super::REACT_CUES));
+            assert_eq!(report.plan_score, ref_score(&low, super::PLAN_CUES));
+            assert_eq!(report.web_score, ref_score(&low, super::WEB_CUES));
+            assert_eq!(report.office_score, ref_score(&low, super::OFFICE_CUES));
+            assert_eq!(
+                report.orchestration_score,
+                ref_score(&low, super::ORCHESTRATION_CUES)
+            );
+            assert_eq!(
+                report.interactive_score,
+                ref_score(&low, super::INTERACTIVE_CUES)
+            );
         }
     }
 }

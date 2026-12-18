@@ -98,8 +98,8 @@ pub fn resolve_bootstrap_catalog(req: &CatalogRequest<'_>) -> CatalogDecision {
     };
 
     let (required_extra, optional): (&[&str], &[&str]) = match effective_mode {
-        AnchorMode::SpecFix => (&["read", "edit"], &[]),
-        AnchorMode::ReactBuild => (&["read", "write"], &[]),
+        AnchorMode::SpecFix => (&["read", "edit"], &["apply_patch"]),
+        AnchorMode::ReactBuild => (&["read", "write"], &["apply_patch"]),
         AnchorMode::GeneralWeak => (&["read"], &[]),
         AnchorMode::PlanMode => (
             &["read"],
@@ -113,10 +113,14 @@ pub fn resolve_bootstrap_catalog(req: &CatalogRequest<'_>) -> CatalogDecision {
             &["read", "write"],
             &[
                 "edit",
+                "apply_patch",
                 "skill",
+                "document_render",
+                "document_convert",
+                "document_recalculate",
                 "office_render",
                 "office_convert",
-                "office_recalc",
+                "office_recalculate",
                 "present_deliverables",
                 "read_image",
             ],
@@ -140,6 +144,7 @@ pub fn resolve_bootstrap_catalog(req: &CatalogRequest<'_>) -> CatalogDecision {
             &[
                 "edit",
                 "write",
+                "apply_patch",
                 "terminal_create",
                 "terminal_write",
                 "terminal_read",
@@ -349,6 +354,48 @@ mod tests {
             decision.fallback_reason,
             Some("missing_domain_capability_tool")
         );
+    }
+
+    #[test]
+    fn includes_dsh_03_document_tools_and_apply_patch_when_restrictable() {
+        let mut tools = standard_win_tools();
+        tools.extend([
+            "apply_patch".to_owned(),
+            "document_render".to_owned(),
+            "document_convert".to_owned(),
+            "document_recalculate".to_owned(),
+        ]);
+
+        let spec = resolve_bootstrap_catalog(&CatalogRequest {
+            mode: AnchorMode::SpecFix,
+            promoted: false,
+            visible_tools: &tools,
+            inherited_tools: &tools,
+            plan_active: false,
+        });
+        assert_eq!(
+            spec.restrict_allow,
+            Some(vec![
+                "pwsh".to_owned(),
+                "read".to_owned(),
+                "edit".to_owned(),
+                "apply_patch".to_owned(),
+            ])
+        );
+
+        let office = resolve_bootstrap_catalog(&CatalogRequest {
+            mode: AnchorMode::OfficeDoc,
+            promoted: false,
+            visible_tools: &tools,
+            inherited_tools: &tools,
+            plan_active: false,
+        });
+        let allow = office.restrict_allow.unwrap();
+        assert!(allow.contains(&"apply_patch".to_owned()));
+        assert!(allow.contains(&"document_render".to_owned()));
+        assert!(allow.contains(&"document_convert".to_owned()));
+        assert!(allow.contains(&"document_recalculate".to_owned()));
+        assert!(allow.contains(&"office_render".to_owned()));
     }
 
     #[test]

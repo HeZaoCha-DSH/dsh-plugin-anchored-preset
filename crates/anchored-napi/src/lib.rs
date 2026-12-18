@@ -19,7 +19,7 @@ use napi_derive::napi;
 use crate::convert::{extract_message_view, extract_session_event};
 
 /// Binary ABI version checked by the TypeScript loader at startup.
-pub const ABI_VERSION: u32 = 3;
+pub const ABI_VERSION: u32 = 4;
 
 /// Durable projection state exchanged with `ctx.sessionProjections`.
 #[napi(object)]
@@ -58,7 +58,7 @@ pub struct EventOutcome {
 pub struct SectionInput {
     pub name: String,
     pub order: Option<f64>,
-    pub text: String,
+    pub has_text: bool,
     pub complete: Option<bool>,
     pub replacement: Option<String>,
     pub retire: Option<bool>,
@@ -261,7 +261,7 @@ impl AnchoredRuntime {
                 .map(|s| SectionView {
                     name: s.name,
                     order: s.order,
-                    text: s.text,
+                    has_text: s.has_text,
                     complete: s.complete,
                     replacement: s.replacement,
                     retire: s.retire,

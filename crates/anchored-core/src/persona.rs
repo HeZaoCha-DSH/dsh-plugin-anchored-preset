@@ -45,11 +45,13 @@ const PERSONA_INTERACTIVE_OPS: &str = "You are a hands-on systems and environmen
 Execute interactive terminal, worktree, or desktop operations step-by-step, observing actual state after each action before proceeding.";
 
 /// Lightweight projection of a host `AssembledSection`.
+///
+/// Only `has_text` is passed across FFI instead of cloning full prompt bodies.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SectionView {
     pub name: String,
     pub order: Option<f64>,
-    pub text: String,
+    pub has_text: bool,
     pub complete: Option<bool>,
     pub replacement: Option<String>,
     pub retire: Option<bool>,
@@ -159,7 +161,7 @@ pub fn plan_prompt(
         for (idx, section) in sections.iter().enumerate() {
             if !is_replaceable_persona_section(&section.name)
                 && is_guardrail_section(section, preserved_orders)
-                && !section.text.trim().is_empty()
+                && section.has_text
                 && let Ok(index) = u32::try_from(idx)
             {
                 keep.push(index);
@@ -179,7 +181,7 @@ mod tests {
         SectionView {
             name: name.to_owned(),
             order: Some(order),
-            text: text.to_owned(),
+            has_text: !text.trim().is_empty(),
             complete: None,
             replacement: None,
             retire: None,
