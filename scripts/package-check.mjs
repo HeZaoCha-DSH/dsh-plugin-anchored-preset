@@ -24,6 +24,12 @@ if (requireNative) {
   if (!requiredPlatforms.includes(current)) requiredPlatforms.push(current)
 }
 
+const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+if (!pkg?.engines?.dsh || !String(pkg.engines.dsh).includes('0.3.')) {
+  console.error(`package:check failed: engines.dsh must target 0.3.x, got ${String(pkg?.engines?.dsh)}`)
+  process.exit(1)
+}
+
 for (const localeFile of ['locale/en.json', 'locale/zh.json']) {
   const parsed = JSON.parse(readFileSync(join(root, localeFile), 'utf8'))
   const meta = parsed?.meta
