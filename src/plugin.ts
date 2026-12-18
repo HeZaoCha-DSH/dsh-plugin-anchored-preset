@@ -8,7 +8,7 @@ import type { PlanModeController } from '@deepseek-ai/dsh-plan-mode'
 import { scopeOf, scopeParentOf, type ScopeKey } from '@deepseek-ai/dsh-scope'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import '@deepseek-ai/dsh-session-projection'
-import type { AssembledSection, PromptAssembly } from '@deepseek-ai/dsh-system-prompt'
+import type { AssembledSection, PromptPresentation } from '@deepseek-ai/dsh-system-prompt'
 import '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
 import { Config, toCoreConfig } from './config.js'
@@ -20,6 +20,7 @@ import {
   type HostFacts,
   type LoadNativeCoreOptions,
   type ProjectionState,
+  type SectionInput,
 } from './native.js'
 
 export const name = 'anchored-tool-bootstrap'
@@ -59,10 +60,7 @@ function readPlanActive(ctx: Context, agent: Agent): boolean {
 
 function isEligibleAgent(ctx: Context, agent: Agent, config: Config): boolean {
   if (config.skipSubagents) {
-    const header =
-      agent.session.readonlyView?.().header ??
-      (agent.session as unknown as { header?: { origin?: string } }).header
-    if (header?.origin === 'subagent') return false
+    if (agent.session.header?.origin === 'subagent') return false
   }
   if (config.targetPresets.length > 0) {
     const registry = ctx.get('agentPresets') as
@@ -295,7 +293,7 @@ export async function applyWithRuntime(
     { global: true },
   )
 
-  ctx.on('system-prompt/assemble', async (_assembly: PromptAssembly, context, next) => {
+  ctx.on('system-prompt/assemble', async (_assembly: PromptPresentation, context, next) => {
     const assembled = await next()
     const agent = context.agent
     if (agent === undefined) return assembled
@@ -305,11 +303,19 @@ export async function applyWithRuntime(
     }
 
     const modelId = context.modelSelection?.model ?? agent.options.model
+    const sectionViews: SectionInput[] = assembled.sections.map((section) => ({
+      name: section.name,
+      order: section.order,
+      hasText: section.text.trim().length > 0,
+      complete: section.complete,
+      replacement: section.replacement,
+      retire: section.retire,
+    }))
     const plan = rt.assemblePrompt(
       agent.session.id,
       modelId,
       readPlanActive(ctx, agent),
-      assembled.sections,
+      sectionViews,
     )
     if (plan === null) return assembled
 

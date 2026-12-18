@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url'
 const PACKAGE_ROOT = fileURLToPath(new URL('../', import.meta.url))
 
 /** Native ABI version expected by this TypeScript shell. */
-export const EXPECTED_ABI_VERSION = 3
+export const EXPECTED_ABI_VERSION = 4
 
 /** Canonical task anchor modes produced by the Rust classifier. */
 export const ANCHOR_MODES = [
@@ -53,7 +53,7 @@ export interface EventOutcome {
 export interface SectionInput {
   readonly name: string
   readonly order?: number
-  readonly text: string
+  readonly hasText: boolean
   readonly complete?: boolean
   readonly replacement?: string
   readonly retire?: boolean

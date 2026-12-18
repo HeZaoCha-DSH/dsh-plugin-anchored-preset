@@ -80,6 +80,45 @@ describe('anchored_core.node native contract', () => {
         },
       })
       expect(classified).toEqual({ mode: 'spec', promoted: false })
+
+      // Content block cap (MAX_CONTENT_BLOCKS = 256): bounds synchronous FFI work on huge block arrays.
+      const manyEmptyBlocks = Array.from({ length: 300 }, () => ({ type: 'image' }))
+      const withinCap = rt.projectionApply(s0, {
+        type: 'user/message',
+        data: {
+          source: { kind: 'user' },
+          content: [...manyEmptyBlocks.slice(0, 10), { type: 'text', text: '使用 document_render 导出报告' }],
+        },
+      })
+      expect(withinCap).toEqual({ mode: 'office_doc', promoted: false })
+
+      const beyondCap = rt.projectionApply(s0, {
+        type: 'user/message',
+        data: {
+          source: { kind: 'user' },
+          content: [...manyEmptyBlocks, { type: 'text', text: '修复报错' }],
+        },
+      })
+      expect(beyondCap).toBeNull()
+
+      const prepared = rt.prepare(
+        'office-s1',
+        { mode: 'office_doc', promoted: false },
+        null,
+        {
+          visibleTools: ['pwsh', 'read', 'write', 'apply_patch', 'document_render', 'document_convert'],
+          inheritedTools: ['pwsh', 'read', 'write', 'apply_patch', 'document_render', 'document_convert'],
+          planActive: false,
+        },
+      )
+      expect(prepared.restrictAllow).toEqual(['pwsh', 'read', 'write', 'apply_patch', 'document_render', 'document_convert'])
+
+      const plan = rt.assemblePrompt('office-s1', 'deepseek-v3.2', false, [
+        { name: 'deployment:persona-prefix', order: 0, hasText: true },
+        { name: 'tool:document', order: 2900, hasText: true },
+        { name: 'output:schema', order: 9900, hasText: true },
+      ])
+      expect(plan?.keep).toEqual([2])
     } finally {
       rt.dispose()
     }

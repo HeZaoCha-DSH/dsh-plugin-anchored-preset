@@ -1,7 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
-import type { AssembledSection, PromptAssembly } from '@deepseek-ai/dsh-system-prompt'
+import type { AssembledSection, PromptAssembly, PromptPresentation } from '@deepseek-ai/dsh-system-prompt'
 import type { ProjectionState } from '../../src/native.js'
 
 const SECTION_ORDERS: Record<string, number> = {
@@ -37,7 +37,7 @@ export interface MockHost {
   disposeAgent(agent: Agent): void
   assemblePrompt(
     agent: Agent,
-    assembly: Omit<PromptAssembly, 'tools' | 'systemUpdates'>,
+    assembly: PromptPresentation,
     modelSelectionModel?: string,
   ): Promise<PromptAssembly>
   disposePlugin(): void
@@ -289,7 +289,7 @@ export function createMockHost(options: MockHostOptions = {}): MockHost {
     },
     async assemblePrompt(
       agent: Agent,
-      assembly: Omit<PromptAssembly, 'tools' | 'systemUpdates'>,
+      assembly: PromptPresentation,
       modelSelectionModel?: string,
     ) {
       const fullAssembly: PromptAssembly = { ...assembly, tools: [], systemUpdates: () => [] }

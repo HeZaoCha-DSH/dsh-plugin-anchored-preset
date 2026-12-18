@@ -146,7 +146,7 @@ describe('anchored-preset TS shell', () => {
     const host = createMockHost()
     host.seedProjectionState('session-safe', { mode: 'spec', promoted: false })
     const brokenRuntime = {
-      abiVersion: () => 2,
+      abiVersion: () => 4,
       coreVersion: () => '0.2.0',
       foldableEventTypes: () => ['user/message'],
       liveEventTypes: () => ['user/message'],
