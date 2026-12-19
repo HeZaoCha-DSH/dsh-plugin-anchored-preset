@@ -1,0 +1,38 @@
+{
+  "format": 1,
+  "title": {
+    "en": "HarnessAgent DSH Plugins",
+    "zh": "HarnessAgent DSH 插件市场"
+  },
+  "plugins": [
+    {
+      "name": "dsh-anchored-preset",
+      "title": {
+        "en": "Anchored Preset",
+        "zh": "任务锚定预设"
+      },
+      "description": {
+        "en": "Rust + N-API multi-signal task anchoring and deadlock-free bootstrap plugin for DeepSeek Harness 0.3",
+        "zh": "面向 DeepSeek Harness 0.3 的 Rust + N-API 多信号首轮任务锚定与防死锁引导插件"
+      },
+      "author": "HeZaoCha",
+      "homepage": "https://cnb.cool/he.zaocha/Harness-Agent/anchored-preset",
+      "repository": {
+        "url": "https://cnb.cool/he.zaocha/Harness-Agent/anchored-preset"
+      },
+      "versions": [
+        {
+          "version": "0.3.1",
+          "publishTimestamp": 1797639500,
+          "source": {
+            "type": "npm",
+            "registry": "https://npm.cnb.cool/he.zaocha/Harness-Agent/Plugins/plugins/-/packages/"
+          },
+          "engines": {
+            "dsh": "^0.3.0-rc.2"
+          }
+        }
+      ]
+    }
+  ]
+}

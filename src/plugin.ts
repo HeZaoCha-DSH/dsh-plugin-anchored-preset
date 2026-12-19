@@ -169,7 +169,7 @@ function executeDirective(
   }
 }
 
-/** Mount `@harnessagent/anchored-preset` with an optional pre-built runtime (used in tests). */
+/** Mount `dsh-anchored-preset` with an optional pre-built runtime (used in tests). */
 export async function applyWithRuntime(
   ctx: Context,
   config: Config,

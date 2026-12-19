@@ -6,7 +6,7 @@
 
 use crate::classifier::AnchorMode;
 
-/// Canonical section name emitted by `@harnessagent/anchored-preset`.
+/// Canonical section name emitted by `dsh-anchored-preset`.
 pub const ANCHORED_PERSONA_SECTION: &str = "anchored-persona";
 
 const PERSONA_SPEC: &str = "You are a helpful software engineer assistant.";

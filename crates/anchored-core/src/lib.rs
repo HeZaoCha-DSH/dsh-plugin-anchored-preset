@@ -1,4 +1,4 @@
-//! Deterministic task-anchoring core for DeepSeek Harness (`@harnessagent/anchored-preset`).
+//! Deterministic task-anchoring core for DeepSeek Harness (`dsh-anchored-preset`).
 //!
 //! This crate owns pure, synchronous, host-independent decision logic:
 //! - normalized host event and message models ([`event`]);

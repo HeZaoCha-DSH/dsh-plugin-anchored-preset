@@ -1,6 +1,8 @@
-# @harnessagent/anchored-preset
+# dsh-anchored-preset
 
 Rust + N-API multi-signal task-anchoring and deadlock-free bootstrap plugin for DeepSeek Harness (`^0.3.0-rc.2`).
+
+> Inspired by and refactored from the open-source DeepSeek Harness two-phase anchored preset concept (e.g., `dsh-anchored-standard`). Licensed under MIT.
 
 ## Architecture
 
@@ -8,6 +10,17 @@ Rust + N-API multi-signal task-anchoring and deadlock-free bootstrap plugin for 
 - **N-API bridge (`crates/anchored-napi`)**: exposes `AnchoredRuntime` (ABI v4) with `std::panic::catch_unwind` FFI protection, `MAX_CONTENT_BLOCKS` bounding, and lightweight `hasText` section planning.
 - **Thin TypeScript Cordis shell (`src/`)**: exports `name`, `inject`, Schemastery `Config`, and `apply`, forwards host facts (`ctx.tools.getAll`, `ctx.planMode.get`, `ctx.systemPrompt.getSectionOrder`), and executes directives (`agent.ctx.get('tools').restrict`, `agent.ctx.get('systemPrompt').suppressRuntimeContext`).
 - **Bundle composition (`cordis.patch.yml`)**: inserts `anchored-tool-bootstrap` into the active DSH profile.
+
+## Install into a DSH Profile
+
+From the public CNB npm registry (no token required):
+
+```sh
+dsh plugin --profile <name> add dsh-anchored-preset --registry=https://npm.cnb.cool/he.zaocha/Harness-Agent/Plugins/plugins/-/packages/
+dsh --profile <name> --dump-config
+```
+
+Or add the market index (see [`docs/market-index.example.json`](./docs/market-index.example.json)) in DSH **Plugins → Experimental plugins → Custom plugin markets → Discover → Add index source**.
 
 ## Configuration
 
@@ -32,11 +45,4 @@ pnpm typecheck
 pnpm lint
 pnpm exec vitest run --coverage
 pnpm package:check -- --require-native
-```
-
-## Install into a DSH Profile
-
-```sh
-dsh plugin --profile <name> add link:/path/to/plugins/anchored-preset
-dsh --profile <name> --dump-config
 ```

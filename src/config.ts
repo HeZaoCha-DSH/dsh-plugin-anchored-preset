@@ -1,5 +1,5 @@
 /**
- * Schemastery configuration schema and CoreConfig v2 serializer for `@harnessagent/anchored-preset`.
+ * Schemastery configuration schema and CoreConfig v2 serializer for `dsh-anchored-preset`.
  */
 
 import Schema from '@deepseek-ai/schemastery'

@@ -1,5 +1,5 @@
 /**
- * `@harnessagent/anchored-preset` public entrypoint.
+ * `dsh-anchored-preset` public entrypoint.
  */
 
 export { Config, apply, applyWithRuntime, inject, name } from './plugin.js'
