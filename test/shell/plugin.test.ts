@@ -147,7 +147,7 @@ describe('anchored-preset TS shell', () => {
     host.seedProjectionState('session-safe', { mode: 'spec', promoted: false })
     const brokenRuntime = {
       abiVersion: () => 4,
-      coreVersion: () => '0.3.2',
+      coreVersion: () => '0.3.3',
       foldableEventTypes: () => ['user/message'],
       liveEventTypes: () => ['user/message'],
       projectionInit: () => ({ mode: null, promoted: false }),

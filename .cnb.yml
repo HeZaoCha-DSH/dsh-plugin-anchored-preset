@@ -2,11 +2,11 @@
 # 自动发布至 CNB 公开 npm 制品库（CNB_TOKEN）与全球 npmjs.org（导入 Harness-Agent/secrets/npm.yml 中的 NPM_TOKEN）
 
 .setup-toolchain: &setup-toolchain
-  name: setup mingw-w64, rust 1.100.0 and pnpm 11.28.5
+  name: setup clang/lld, rust 1.100.0, cargo-xwin and pnpm 11.28.5
   script: |
     set -eu
     apt-get update
-    apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64 ca-certificates curl
+    apt-get install -y --no-install-recommends clang lld llvm ca-certificates curl
     export PATH="$HOME/.cargo/bin:$PATH"
     if ! command -v cargo >/dev/null 2>&1; then
       curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain 1.100.0 --profile minimal --component rustfmt,clippy
@@ -14,7 +14,15 @@
       rustup toolchain install 1.100.0 --profile minimal --component rustfmt,clippy
       rustup default 1.100.0
     fi
-    rustup target add x86_64-pc-windows-gnu
+    rustup target add x86_64-pc-windows-msvc
+    if ! command -v cargo-xwin >/dev/null 2>&1; then
+      if curl -fsSL "https://github.com/rust-cross/cargo-xwin/releases/download/v0.18.6/cargo-xwin-v0.18.6.x86_64-unknown-linux-musl.tar.gz" | tar -xz -C "$HOME/.cargo/bin"; then
+        chmod +x "$HOME/.cargo/bin/cargo-xwin"
+      else
+        cargo install --locked cargo-xwin
+      fi
+    fi
+    cargo xwin --version
     corepack enable
     corepack prepare pnpm@11.28.5 --activate
     rustc --version
@@ -32,10 +40,9 @@
     cargo clippy --workspace --all-targets --locked -- -D warnings
     cargo test --workspace --locked
     pnpm build
-    CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc \
-      cargo build --manifest-path crates/anchored-napi/Cargo.toml --package anchored-napi --release --locked --target x86_64-pc-windows-gnu
+    cargo xwin build --xwin-arch x86_64 --manifest-path crates/anchored-napi/Cargo.toml --package anchored-napi --release --locked --target x86_64-pc-windows-msvc
     mkdir -p native/win32-x64
-    cp target/x86_64-pc-windows-gnu/release/anchored_napi.dll native/win32-x64/anchored_core.node
+    cp target/x86_64-pc-windows-msvc/release/anchored_napi.dll native/win32-x64/anchored_core.node
     pnpm typecheck
     pnpm lint
     pnpm exec vitest run --coverage
