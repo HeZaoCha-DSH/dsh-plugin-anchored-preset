@@ -1,0 +1,146 @@
+# CNB 云原生构建、双平台原生编译（linux-x64 + win32-x64）与双端 npm 发布流水线（dsh-anchored-preset）
+# 自动发布至 CNB 公开 npm 制品库（CNB_TOKEN）与全球 npmjs.org（导入 Harness-Agent/secrets/npm.yml 中的 NPM_TOKEN）
+
+.setup-toolchain: &setup-toolchain
+  name: setup mingw-w64, rust 1.100.0 and pnpm 11.28.5
+  script: |
+    set -eu
+    apt-get update
+    apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64 ca-certificates curl
+    export PATH="$HOME/.cargo/bin:$PATH"
+    if ! command -v cargo >/dev/null 2>&1; then
+      curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain 1.100.0 --profile minimal --component rustfmt,clippy
+    else
+      rustup toolchain install 1.100.0 --profile minimal --component rustfmt,clippy
+      rustup default 1.100.0
+    fi
+    rustup target add x86_64-pc-windows-gnu
+    corepack enable
+    corepack prepare pnpm@11.28.5 --activate
+    rustc --version
+    cargo --version
+    node -v
+    pnpm -v
+
+.verify-and-build-multi: &verify-and-build-multi
+  name: run rust gates, build linux-x64 + win32-x64 addons, ts checks and package check
+  script: |
+    set -eu
+    export PATH="$HOME/.cargo/bin:$PATH"
+    pnpm install --frozen-lockfile --store-dir /tmp/.pnpm-store
+    cargo fmt --all -- --check
+    cargo clippy --workspace --all-targets --locked -- -D warnings
+    cargo test --workspace --locked
+    pnpm build
+    CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc \
+      cargo build --manifest-path crates/anchored-napi/Cargo.toml --package anchored-napi --release --locked --target x86_64-pc-windows-gnu
+    mkdir -p native/win32-x64
+    cp target/x86_64-pc-windows-gnu/release/anchored_napi.dll native/win32-x64/anchored_core.node
+    pnpm typecheck
+    pnpm lint
+    pnpm exec vitest run --coverage
+    node scripts/package-check.mjs --require-platforms linux-x64,win32-x64
+
+$:
+  push:
+    - name: ci-linux-amd64
+      runner:
+        tags: cnb:arch:amd64
+        cpus: 4
+      docker:
+        image: node:24-bookworm
+      stages:
+        - *setup-toolchain
+        - *verify-and-build-multi
+
+  pull_request:
+    - name: pr-linux-amd64
+      runner:
+        tags: cnb:arch:amd64
+        cpus: 4
+      docker:
+        image: node:24-bookworm
+      stages:
+        - *setup-toolchain
+        - *verify-and-build-multi
+
+  tag_push: &release-pipelines
+    - name: release-publish-dual-npm
+      runner:
+        tags: cnb:arch:amd64
+        cpus: 4
+      docker:
+        image: node:24-bookworm
+      lock:
+        key: dsh-anchored-preset-npm-publish
+        wait: true
+      stages:
+        - name: validate semantic version tag
+          script: |
+            set -eu
+            PKG_VER="$(node -p "require('./package.json').version")"
+            if [ "${CNB_EVENT:-}" = "tag_push" ]; then
+              TAG_REF="${CNB_BRANCH:-}"
+              case "$TAG_REF" in
+                v*) echo "Releasing tag ${TAG_REF}" ;;
+                *) echo "Skipping non-version tag: ${TAG_REF:-<unknown>}"; exit 0 ;;
+              esac
+              if [ "v${PKG_VER}" != "${TAG_REF}" ]; then
+                echo "Tag ${TAG_REF} does not match package.json version v${PKG_VER}"
+                exit 1
+              fi
+            else
+              echo "Manual/API publish for version v${PKG_VER} (event=${CNB_EVENT:-unknown})"
+            fi
+        - *setup-toolchain
+        - *verify-and-build-multi
+        - name: publish package to CNB public npm registry (idempotent)
+          script: |
+            set -eu
+            if [ "${CNB_EVENT:-}" = "tag_push" ]; then
+              case "${CNB_BRANCH:-}" in
+                v*) ;;
+                *) exit 0 ;;
+              esac
+            fi
+            PKG_NAME="$(node -p "require('./package.json').name")"
+            PKG_VER="$(node -p "require('./package.json').version")"
+            REGISTRY="https://npm.cnb.cool/he.zaocha/Harness-Agent/Plugins/plugins/-/packages/"
+            if npm view "${PKG_NAME}@${PKG_VER}" version --registry "$REGISTRY" >/dev/null 2>&1; then
+              echo "${PKG_NAME}@${PKG_VER} is already published on CNB registry — skipping."
+              exit 0
+            fi
+            AUTH_HOST="//npm.cnb.cool/he.zaocha/Harness-Agent/Plugins/plugins/-/packages/:_authToken=${CNB_TOKEN}"
+            TMP_NPMRC="$(mktemp)"
+            trap 'rm -f "$TMP_NPMRC"' EXIT
+            printf "registry=%s\n%s\nalways-auth=true\n" "$REGISTRY" "$AUTH_HOST" > "$TMP_NPMRC"
+            npm publish --ignore-scripts --userconfig "$TMP_NPMRC" --registry "$REGISTRY" --access public
+            echo "Published ${PKG_NAME}@${PKG_VER} to ${REGISTRY}"
+        - name: publish package to global npmjs.org registry (idempotent)
+          imports:
+            - https://cnb.cool/he.zaocha/Harness-Agent/secrets/-/blob/main/npm.yml
+          script: |
+            set -eu
+            if [ "${CNB_EVENT:-}" = "tag_push" ]; then
+              case "${CNB_BRANCH:-}" in
+                v*) ;;
+                *) exit 0 ;;
+              esac
+            fi
+            PKG_NAME="$(node -p "require('./package.json').name")"
+            PKG_VER="$(node -p "require('./package.json').version")"
+            if [ -z "${NPM_TOKEN:-}" ]; then
+              echo "NPM_TOKEN is empty in https://cnb.cool/he.zaocha/Harness-Agent/secrets/-/blob/main/npm.yml"
+              exit 1
+            fi
+            if npm view "${PKG_NAME}@${PKG_VER}" version --registry "https://registry.npmjs.org/" >/dev/null 2>&1; then
+              echo "${PKG_NAME}@${PKG_VER} is already published on npmjs.org — skipping."
+              exit 0
+            fi
+            TMP_NPMJS_RC="$(mktemp)"
+            trap 'rm -f "$TMP_NPMJS_RC"' EXIT
+            printf "registry=https://registry.npmjs.org/\n//registry.npmjs.org/:_authToken=%s\nalways-auth=true\n" "$NPM_TOKEN" > "$TMP_NPMJS_RC"
+            npm publish --ignore-scripts --userconfig "$TMP_NPMJS_RC" --registry "https://registry.npmjs.org/" --access public
+            echo "Published ${PKG_NAME}@${PKG_VER} to https://registry.npmjs.org/"
+
+  api_trigger_publish: *release-pipelines

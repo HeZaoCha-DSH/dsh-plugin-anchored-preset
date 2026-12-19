@@ -13,14 +13,25 @@ Rust + N-API multi-signal task-anchoring and deadlock-free bootstrap plugin for 
 
 ## Install into a DSH Profile
 
-From the public CNB npm registry (no token required):
+From **npmjs.org** (global default, no token required):
+
+```sh
+dsh plugin --profile <name> add dsh-anchored-preset
+dsh --profile <name> --dump-config
+```
+
+Or from the public **CNB npm registry** (China mirror, no token required):
 
 ```sh
 dsh plugin --profile <name> add dsh-anchored-preset --registry=https://npm.cnb.cool/he.zaocha/Harness-Agent/Plugins/plugins/-/packages/
 dsh --profile <name> --dump-config
 ```
 
-Or add the market index (see [`docs/market-index.example.json`](./docs/market-index.example.json)) in DSH **Plugins → Experimental plugins → Custom plugin markets → Discover → Add index source**.
+Or subscribe to the public DSH market index in **Plugins → Experimental plugins → Custom plugin markets → Discover → Add index source**:
+
+```text
+https://cnb.cool/he.zaocha/Harness-Agent/dsh-plugin-market/-/git/raw/main/index.json
+```
 
 ## Configuration
 

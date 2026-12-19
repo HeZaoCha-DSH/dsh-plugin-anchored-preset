@@ -1,6 +1,6 @@
 {
   "name": "dsh-anchored-preset",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "type": "module",
   "sideEffects": false,
   "description": "Rust + N-API multi-signal task anchoring and deadlock-free bootstrap plugin for DeepSeek Harness",
@@ -12,7 +12,6 @@
   },
   "homepage": "https://cnb.cool/he.zaocha/Harness-Agent/anchored-preset",
   "publishConfig": {
-    "registry": "https://npm.cnb.cool/he.zaocha/Harness-Agent/Plugins/plugins/-/packages/",
     "access": "public"
   },
   "main": "lib/index.js",
