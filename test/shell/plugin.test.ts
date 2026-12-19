@@ -147,7 +147,7 @@ describe('anchored-preset TS shell', () => {
     host.seedProjectionState('session-safe', { mode: 'spec', promoted: false })
     const brokenRuntime = {
       abiVersion: () => 4,
-      coreVersion: () => '0.3.3',
+      coreVersion: () => '0.3.4',
       foldableEventTypes: () => ['user/message'],
       liveEventTypes: () => ['user/message'],
       projectionInit: () => ({ mode: null, promoted: false }),
@@ -170,6 +170,83 @@ describe('anchored-preset TS shell', () => {
     const agent = host.createAgent('session-safe')
     expect(() => host.triggerCreated(agent)).not.toThrow()
     expect(host.warnings.some((w) => w.includes('agent/created failed'))).toBe(true)
+    host.disposePlugin()
+  })
+
+  it('fails open without crashing when assemblePrompt throws', async () => {
+    const host = createMockHost()
+    host.seedProjectionState('session-assemble-boom', { mode: 'spec', promoted: true })
+    const boomRuntime = {
+      abiVersion: () => 4,
+      coreVersion: () => '0.3.4',
+      foldableEventTypes: () => ['user/message'],
+      liveEventTypes: () => ['user/message'],
+      projectionInit: () => ({ mode: null, promoted: false }),
+      projectionApply: () => null,
+      prepare: () => ({ releaseRestriction: false, effectiveMode: 'spec' as const }),
+      onSessionEvent: () => ({
+        directive: { releaseRestriction: false },
+        needsFacts: false,
+      }),
+      reevaluate: () => ({ releaseRestriction: false }),
+      reportRestrictFailed: () => ({ releaseRestriction: false }),
+      disposeSession: () => ({ releaseRestriction: false }),
+      assemblePrompt: () => {
+        throw new Error('synthetic assemble boom')
+      },
+      dispose: () => {},
+    }
+
+    await applyWithRuntime(host.ctx, Config(), { runtime: boomRuntime })
+    const agent = host.createAgent('session-assemble-boom')
+    const orig = [makeSection('deployment:persona-prefix', 0, 'Default')]
+    const assembled = await host.assemblePrompt(agent, {
+      sections: orig,
+      contexts: [],
+      variables: {},
+    })
+    expect(assembled.sections).toBe(orig)
+    expect(host.warnings.some((w) => w.includes('system-prompt/assemble failed'))).toBe(true)
+    host.disposePlugin()
+  })
+
+  it('short-circuits system-prompt/assemble for skipped agents without calling native assemblePrompt', async () => {
+    const host = createMockHost()
+    host.seedProjectionState('session-sub', { mode: 'spec', promoted: false })
+    let assembleCalls = 0
+    const spyRuntime = {
+      abiVersion: () => 4,
+      coreVersion: () => '0.3.4',
+      foldableEventTypes: () => ['user/message'],
+      liveEventTypes: () => ['user/message'],
+      projectionInit: () => ({ mode: null, promoted: false }),
+      projectionApply: () => null,
+      prepare: () => ({ releaseRestriction: false, effectiveMode: 'spec' as const }),
+      onSessionEvent: () => ({
+        directive: { releaseRestriction: false },
+        needsFacts: false,
+      }),
+      reevaluate: () => ({ releaseRestriction: false }),
+      reportRestrictFailed: () => ({ releaseRestriction: false }),
+      disposeSession: () => ({ releaseRestriction: false }),
+      assemblePrompt: () => {
+        assembleCalls += 1
+        return null
+      },
+      dispose: () => {},
+    }
+
+    await applyWithRuntime(host.ctx, Config(), { runtime: spyRuntime })
+    const sub = host.createAgent('session-sub')
+    ;(sub.session as { header?: { origin?: string } }).header = { origin: 'subagent' }
+    const orig = [makeSection('deployment:persona-prefix', 0, 'Default')]
+    const assembled = await host.assemblePrompt(sub, {
+      sections: orig,
+      contexts: [],
+      variables: {},
+    })
+    expect(assembled.sections).toBe(orig)
+    expect(assembleCalls).toBe(0)
     host.disposePlugin()
   })
 })

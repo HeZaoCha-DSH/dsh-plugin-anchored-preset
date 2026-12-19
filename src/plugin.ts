@@ -301,22 +301,30 @@ export async function applyWithRuntime(
     if (!handles.has(agent.session.id)) {
       guard('assemble/hydrate', () => prepare(agent))
     }
+    if (!handles.has(agent.session.id)) return assembled
 
     const modelId = context.modelSelection?.model ?? agent.options.model
     const sectionViews: SectionInput[] = assembled.sections.map((section) => ({
       name: section.name,
       order: section.order,
-      hasText: section.text.trim().length > 0,
+      hasText: /\S/.test(section.text),
       complete: section.complete,
       replacement: section.replacement,
       retire: section.retire,
     }))
-    const plan = rt.assemblePrompt(
-      agent.session.id,
-      modelId,
-      readPlanActive(ctx, agent),
-      sectionViews,
-    )
+    let plan: ReturnType<AnchoredRuntimeBinding['assemblePrompt']>
+    try {
+      plan = rt.assemblePrompt(
+        agent.session.id,
+        modelId,
+        readPlanActive(ctx, agent),
+        sectionViews,
+      )
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error)
+      warn(ctx, `anchored-preset: system-prompt/assemble failed: ${detail}`)
+      return assembled
+    }
     if (plan === null) return assembled
 
     const personaSection: AssembledSection = {
