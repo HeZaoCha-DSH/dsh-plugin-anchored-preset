@@ -442,8 +442,8 @@ pub fn classify_detailed(text: &str, max_bytes: usize) -> ClassificationReport {
     let interactive_score = totals.interactive;
 
     // Specialized capability anchors require a clear threshold (>= 4) and must
-    // strictly beat competing capability and coding anchors so ordinary coding
-    // prompts mentioning "http://" in a stack trace stay in `SpecFix`.
+    // meet or beat competing coding anchors so ordinary coding prompts
+    // mentioning "http://" in a stack trace stay in `SpecFix`.
     let specialized = [
         (AnchorMode::PlanMode, plan_score),
         (AnchorMode::OfficeDoc, office_score),

@@ -9,7 +9,7 @@ Rust + N-API multi-signal task-anchoring and deadlock-free bootstrap plugin for 
 - **Rust decision core (`crates/anchored-core`)**: `#![forbid(unsafe_code)]`, owning event normalization, 8-mode first-turn intent classification (with `LazyLock` single-pass two-byte-indexed scanning), monotonic session FSM (`agentOfficeAnchoredBootstrap`), `visible ∩ inherited` bootstrap catalog selection (supporting `document_*` and `apply_patch`), index-based prompt planning, and the per-session `Runtime` state table.
 - **N-API bridge (`crates/anchored-napi`)**: exposes `AnchoredRuntime` (ABI v4) with `std::panic::catch_unwind` FFI protection, `MAX_CONTENT_BLOCKS` bounding, and lightweight `hasText` section planning.
 - **Thin TypeScript Cordis shell (`src/`)**: exports `name`, `inject`, Schemastery `Config`, and `apply`, forwards host facts (`ctx.tools.getAll`, `ctx.planMode.get`, `ctx.systemPrompt.getSectionOrder`), and executes directives (`agent.ctx.get('tools').restrict`, `agent.ctx.get('systemPrompt').suppressRuntimeContext`).
-- **Bundle composition (`cordis.patch.yml`)**: inserts `anchored-tool-bootstrap` into the active DSH profile.
+- **Bundle composition (`cordis.patch.yml`)**: declares the standalone `anchored` (`锚定模式`) agent preset alongside DSH's built-in presets (leaving `standard` completely untouched) and keeps `anchored-tool-bootstrap` on the host plane scoped to `targetPresets: ["anchored"]` so live editing in the Preset Editor never causes duplicate projection key conflicts.
 
 ## Install into a DSH Profile
 
@@ -42,7 +42,7 @@ https://cnb.cool/he.zaocha/Harness-Agent/dsh-plugin-market/-/git/raw/main/index.
 | `clearOptionalContexts` | `boolean` | `true` | Suppress optional runtime contexts via `suppressRuntimeContext()` once anchored (required contexts stay intact). |
 | `maxClassifyBytes` | `number` | `32768` | Maximum UTF-8 prefix bytes inspected from the first user message (`256..=1048576`). |
 | `skipSubagents` | `boolean` | `true` | Skip subagent child sessions (`header.origin === 'subagent'`). |
-| `targetPresets` | `string[]` | `["standard"]` | Preset IDs to anchor when `agentPresets` is active; `[]` anchors all non-PTC presets. |
+| `targetPresets` | `string[]` | `["anchored"]` | Preset IDs to anchor when `agentPresets` is active; `[]` anchors all non-PTC presets. |
 
 ## Build & Verify
 

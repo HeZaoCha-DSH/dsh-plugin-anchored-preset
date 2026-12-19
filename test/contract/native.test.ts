@@ -20,7 +20,7 @@ describe('anchored_core.node native contract', () => {
     const rt = loadAnchoredRuntime(defaultCoreConfigJson())
     try {
       expect(rt.abiVersion()).toBe(EXPECTED_ABI_VERSION)
-      expect(rt.coreVersion()).toBe('0.3.4')
+      expect(rt.coreVersion()).toBe('0.4.0')
       expect(rt.foldableEventTypes()).toEqual([
         'user/message',
         'tool/call',
@@ -181,7 +181,7 @@ describe('anchored_core.node native contract', () => {
       clearOptionalContexts: true,
       maxClassifyBytes: 32_768,
       skipSubagents: true,
-      targetPresets: ['standard'],
+      targetPresets: ['anchored'],
     })
     expect(() => Config({ maxClassifyBytes: 16 } as ReturnType<typeof Config>)).toThrow()
   })

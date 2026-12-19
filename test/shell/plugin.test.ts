@@ -147,7 +147,7 @@ describe('anchored-preset TS shell', () => {
     host.seedProjectionState('session-safe', { mode: 'spec', promoted: false })
     const brokenRuntime = {
       abiVersion: () => 4,
-      coreVersion: () => '0.3.4',
+      coreVersion: () => '0.4.0',
       foldableEventTypes: () => ['user/message'],
       liveEventTypes: () => ['user/message'],
       projectionInit: () => ({ mode: null, promoted: false }),
@@ -178,7 +178,7 @@ describe('anchored-preset TS shell', () => {
     host.seedProjectionState('session-assemble-boom', { mode: 'spec', promoted: true })
     const boomRuntime = {
       abiVersion: () => 4,
-      coreVersion: () => '0.3.4',
+      coreVersion: () => '0.4.0',
       foldableEventTypes: () => ['user/message'],
       liveEventTypes: () => ['user/message'],
       projectionInit: () => ({ mode: null, promoted: false }),
@@ -216,7 +216,7 @@ describe('anchored-preset TS shell', () => {
     let assembleCalls = 0
     const spyRuntime = {
       abiVersion: () => 4,
-      coreVersion: () => '0.3.4',
+      coreVersion: () => '0.4.0',
       foldableEventTypes: () => ['user/message'],
       liveEventTypes: () => ['user/message'],
       projectionInit: () => ({ mode: null, promoted: false }),
@@ -247,6 +247,40 @@ describe('anchored-preset TS shell', () => {
     })
     expect(assembled.sections).toBe(orig)
     expect(assembleCalls).toBe(0)
+    host.disposePlugin()
+  })
+
+  it('strictly isolates activation to targetPresets when agentPresets registry is active', async () => {
+    const presetsBySession = new Map<string, string | null | undefined>([
+      ['s-anchored', 'anchored'],
+      ['s-standard', 'standard'],
+      ['s-unknown', null],
+    ])
+    const host = createMockHost()
+    ;(host.ctx as unknown as { get: (k: string) => unknown }).get = (key: string) => {
+      if (key === 'agentPresets') {
+        return {
+          composedPreset: () => undefined,
+          presetForSession: (s: { id: string }) => presetsBySession.get(s.id) ?? null,
+        }
+      }
+      return undefined
+    }
+
+    await apply(host.ctx, Config())
+
+    const anchored = host.createAgent('s-anchored')
+    host.claimMessage(anchored, '修复登录报错')
+    expect(host.activeRestrictions.get('s-anchored')).toEqual(['pwsh', 'read', 'edit'])
+
+    const standard = host.createAgent('s-standard')
+    host.claimMessage(standard, '修复登录报错')
+    expect(host.activeRestrictions.has('s-standard')).toBe(false)
+
+    const unknown = host.createAgent('s-unknown')
+    host.claimMessage(unknown, '修复登录报错')
+    expect(host.activeRestrictions.has('s-unknown')).toBe(false)
+
     host.disposePlugin()
   })
 })

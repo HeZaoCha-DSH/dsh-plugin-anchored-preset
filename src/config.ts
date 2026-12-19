@@ -45,7 +45,7 @@ export const Config: Schema<Config> = Schema.object({
     .default(true)
     .description('Skip subagent child sessions (header.origin === "subagent") so delegated personas and toolsets stay untouched.'),
   targetPresets: Schema.array(Schema.string())
-    .default(['standard'])
+    .default(['anchored'])
     .description('Preset IDs to anchor when agentPresets is active; empty array anchors all non-PTC presets.'),
 })
 

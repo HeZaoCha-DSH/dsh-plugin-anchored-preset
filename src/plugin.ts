@@ -66,9 +66,11 @@ function isEligibleAgent(ctx: Context, agent: Agent, config: Config): boolean {
     const registry = ctx.get('agentPresets') as
       | { composedPreset?: (c: Context) => string | undefined; presetForSession?: (s: Session) => string | null }
       | undefined
-    const presetId = registry?.composedPreset?.(agent.ctx) ?? registry?.presetForSession?.(agent.session)
-    if (presetId !== undefined && presetId !== null && !config.targetPresets.includes(presetId)) {
-      return false
+    if (registry !== undefined) {
+      const presetId = registry.composedPreset?.(agent.ctx) ?? registry.presetForSession?.(agent.session)
+      if (presetId === undefined || presetId === null || !config.targetPresets.includes(presetId)) {
+        return false
+      }
     }
   }
   return true
@@ -185,16 +187,21 @@ export async function applyWithRuntime(
   const foldableTypes = new Set(rt.foldableEventTypes())
   const liveTypes = new Set(rt.liveEventTypes())
 
-  const history = await ctx.sessionProjections.register<typeof PROJECTION_KEY, ProjectionState>({
-    key: PROJECTION_KEY,
-    stateVersion: PROJECTION_STATE_VERSION,
-    stateSchema,
-    init: () => rt.projectionInit(),
-    apply(state, event) {
-      if (!foldableTypes.has(event.type)) return state
-      return rt.projectionApply(state, event) ?? state
-    },
-  })
+  const history = await ctx.sessionProjections
+    .register<typeof PROJECTION_KEY, ProjectionState>({
+      key: PROJECTION_KEY,
+      stateVersion: PROJECTION_STATE_VERSION,
+      stateSchema,
+      init: () => rt.projectionInit(),
+      apply(state, event) {
+        if (!foldableTypes.has(event.type)) return state
+        return rt.projectionApply(state, event) ?? state
+      },
+    })
+    .catch((error: unknown) => {
+      rt.dispose()
+      throw error
+    })
 
   const handles = new Map<string, SessionHandles>()
 

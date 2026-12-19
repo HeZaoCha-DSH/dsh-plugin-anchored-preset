@@ -47,6 +47,16 @@ for (const localeFile of ['locale/en.json', 'locale/zh.json']) {
   }
 }
 
+const patchYaml = readFileSync(join(root, 'cordis.patch.yml'), 'utf8')
+if (!patchYaml.includes("'@deepseek-ai/dsh-agent-preset'") || !/^\s+id:\s*anchored\s*$/m.test(patchYaml)) {
+  console.error('package:check failed: cordis.patch.yml must declare standalone @deepseek-ai/dsh-agent-preset id: anchored')
+  process.exit(1)
+}
+if (!/^\s*-\s*anchored\s*$/m.test(patchYaml)) {
+  console.error('package:check failed: cordis.patch.yml must scope anchored-tool-bootstrap targetPresets to anchored')
+  process.exit(1)
+}
+
 const result = spawnSync('pnpm pack --dry-run', {
   cwd: root,
   encoding: 'utf8',
@@ -68,7 +78,11 @@ const packedFiles = output
   .map((line) => line.trim())
   .filter((line) => line.length > 0 && !line.startsWith('Tarball') && !line.startsWith('package:'))
 
-const hasEntry = (suffix) => packedFiles.some((line) => line.endsWith(suffix) || line.includes(suffix))
+const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const hasEntry = (suffix) => {
+  const re = new RegExp(`(?:^|\\s)${escapeRegex(suffix)}$`)
+  return packedFiles.some((line) => re.test(line))
+}
 
 const requiredEntries = [
   'lib/index.js',

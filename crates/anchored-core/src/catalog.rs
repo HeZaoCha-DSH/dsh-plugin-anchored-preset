@@ -121,6 +121,7 @@ pub fn resolve_bootstrap_catalog(req: &CatalogRequest<'_>) -> CatalogDecision {
                 "office_render",
                 "office_convert",
                 "office_recalculate",
+                "present",
                 "present_deliverables",
                 "read_image",
             ],
@@ -145,6 +146,9 @@ pub fn resolve_bootstrap_catalog(req: &CatalogRequest<'_>) -> CatalogDecision {
                 "edit",
                 "write",
                 "apply_patch",
+                "terminal_open",
+                "terminal_send",
+                "terminal_signal",
                 "terminal_create",
                 "terminal_write",
                 "terminal_read",
@@ -152,8 +156,14 @@ pub fn resolve_bootstrap_catalog(req: &CatalogRequest<'_>) -> CatalogDecision {
                 "terminal_close",
                 "cua",
                 "computer_use",
+                "enter_worktree",
+                "exit_worktree",
                 "worktree_create",
                 "worktree_list",
+                "worktree_status",
+                "worktree_doctor",
+                "worktree_env_sync",
+                "worktree_prune",
                 "worktree_remove",
                 "read_image",
             ],
@@ -173,9 +183,14 @@ pub fn resolve_bootstrap_catalog(req: &CatalogRequest<'_>) -> CatalogDecision {
     let domain_check: Option<&[&str]> = match effective_mode {
         AnchorMode::WebResearch => Some(&["web_search", "web_fetch"]),
         AnchorMode::Orchestration => Some(&["subagent", "subagent_fork", "workflow", "ralph"]),
-        AnchorMode::InteractiveOps => {
-            Some(&["terminal_create", "cua", "computer_use", "worktree_create"])
-        }
+        AnchorMode::InteractiveOps => Some(&[
+            "terminal_open",
+            "terminal_create",
+            "cua",
+            "computer_use",
+            "enter_worktree",
+            "worktree_create",
+        ]),
         _ => None,
     };
     if let Some(expected_any) = domain_check
@@ -396,6 +411,58 @@ mod tests {
         assert!(allow.contains(&"document_convert".to_owned()));
         assert!(allow.contains(&"document_recalculate".to_owned()));
         assert!(allow.contains(&"office_render".to_owned()));
+    }
+
+    #[test]
+    fn retains_dsh_03_live_present_terminal_and_worktree_tools() {
+        let tools: Vec<String> = [
+            "pwsh",
+            "read",
+            "write",
+            "apply_patch",
+            "present",
+            "terminal_open",
+            "terminal_send",
+            "terminal_signal",
+            "enter_worktree",
+            "exit_worktree",
+            "web_search",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+
+        let office = resolve_bootstrap_catalog(&CatalogRequest {
+            mode: AnchorMode::OfficeDoc,
+            promoted: false,
+            visible_tools: &tools,
+            inherited_tools: &tools,
+            plan_active: false,
+        })
+        .restrict_allow
+        .unwrap();
+        assert!(office.contains(&"present".to_owned()));
+        assert!(!office.contains(&"web_search".to_owned()));
+
+        let ops = resolve_bootstrap_catalog(&CatalogRequest {
+            mode: AnchorMode::InteractiveOps,
+            promoted: false,
+            visible_tools: &tools,
+            inherited_tools: &tools,
+            plan_active: false,
+        })
+        .restrict_allow
+        .unwrap();
+        for expected in [
+            "terminal_open",
+            "terminal_send",
+            "terminal_signal",
+            "enter_worktree",
+            "exit_worktree",
+        ] {
+            assert!(ops.contains(&expected.to_owned()), "missing {expected}");
+        }
+        assert!(!ops.contains(&"web_search".to_owned()));
     }
 
     #[test]
