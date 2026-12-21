@@ -1,6 +1,6 @@
 # dsh-anchored-preset
 
-[![GitHub](https://img.shields.io/badge/GitHub-Global-181717?logo=github)](https://github.com/HeZaoCha/dsh-plugin-anchored-preset)
+[![GitHub](https://img.shields.io/badge/GitHub-Global-181717?logo=github)](https://github.com/HeZaoCha-DSH/dsh-plugin-anchored-preset)
 [![CNB](https://img.shields.io/badge/CNB-%E5%9B%BD%E5%86%85%E9%AB%98%E9%80%9F%E9%95%9C%E5%83%8F-2B7489)](https://cnb.cool/he.zaocha/Harness-Agent/anchored-preset)
 [![npm](https://img.shields.io/npm/v/dsh-anchored-preset?label=npm)](https://www.npmjs.com/package/dsh-anchored-preset)
 [![DSH Market](https://img.shields.io/badge/DSH-Plugin%20Market-4F46E5)](https://cnb.cool/he.zaocha/Harness-Agent/dsh-plugin-market)
