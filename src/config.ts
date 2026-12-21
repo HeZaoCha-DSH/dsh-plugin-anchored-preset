@@ -24,6 +24,8 @@ export interface Config {
   skipSubagents: boolean
   /** Preset IDs to anchor when `agentPresets` is active; empty array anchors all non-PTC presets. */
   targetPresets: string[]
+  /** Emit zero-secret diagnostic summaries (`mode`, tool counts, fallback reason) via `ctx.logger.debug`. */
+  debug: boolean
 }
 
 export const Config: Schema<Config> = Schema.object({
@@ -47,6 +49,9 @@ export const Config: Schema<Config> = Schema.object({
   targetPresets: Schema.array(Schema.string())
     .default(['anchored'])
     .description('Preset IDs to anchor when agentPresets is active; empty array anchors all non-PTC presets.'),
+  debug: Schema.boolean()
+    .default(false)
+    .description('Log concise zero-secret anchor diagnostics (mode, tool counts, fallback reason) via ctx.logger.debug.'),
 })
 
 /** Exact JSON contract consumed by Rust `CoreConfig::from_json` (v2). */

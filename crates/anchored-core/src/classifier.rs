@@ -85,6 +85,13 @@ const REACT_CUES: &[(&str, u32)] = &[
     ("写个", 3),
     ("生成", 2),
     ("从零", 3),
+    ("制作", 2),
+    ("单html", 3),
+    ("单 html", 3),
+    ("3d建模", 3),
+    ("3d 建模", 3),
+    ("可视化", 2),
+    ("前端页面", 2),
     ("做一个", 3),
     ("做个", 3),
     ("搞一个", 3),
@@ -507,6 +514,17 @@ mod tests {
         );
         assert_eq!(
             classify_task("你好，请问你能做什么？", DEFAULT_MAX_CLASSIFY_BYTES),
+            AnchorMode::GeneralWeak
+        );
+        assert_eq!(
+            classify_task(
+                "使用 Ponytail 模式，详细分析所有源代码内容，然后制作一个单 html 进行整个知识库所有内容的 PPT 制作，需要进行 3d 建模展示整个动画过程",
+                DEFAULT_MAX_CLASSIFY_BYTES
+            ),
+            AnchorMode::ReactBuild
+        );
+        assert_eq!(
+            classify_task("什么是 html", DEFAULT_MAX_CLASSIFY_BYTES),
             AnchorMode::GeneralWeak
         );
     }

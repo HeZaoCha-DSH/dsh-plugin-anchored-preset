@@ -48,6 +48,7 @@ https://cnb.cool/he.zaocha/Harness-Agent/dsh-plugin-market/-/git/raw/main/index.
 | `maxClassifyBytes` | `number` | `32768` | Maximum UTF-8 prefix bytes inspected from the first user message (`256..=1048576`). |
 | `skipSubagents` | `boolean` | `true` | Skip subagent child sessions (`header.origin === 'subagent'`). |
 | `targetPresets` | `string[]` | `["anchored"]` | Preset IDs to anchor when `agentPresets` is active; `[]` anchors all non-PTC presets. |
+| `debug` | `boolean` | `false` | Emit zero-secret diagnostic summaries (`mode`, tool counts, fallback reason) via `ctx.logger.debug`. |
 
 ## Build & Verify
 

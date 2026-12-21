@@ -147,7 +147,7 @@ describe('anchored-preset TS shell', () => {
     host.seedProjectionState('session-safe', { mode: 'spec', promoted: false })
     const brokenRuntime = {
       abiVersion: () => 4,
-      coreVersion: () => '0.4.1',
+      coreVersion: () => '0.4.2',
       foldableEventTypes: () => ['user/message'],
       liveEventTypes: () => ['user/message'],
       projectionInit: () => ({ mode: null, promoted: false }),
@@ -178,7 +178,7 @@ describe('anchored-preset TS shell', () => {
     host.seedProjectionState('session-assemble-boom', { mode: 'spec', promoted: true })
     const boomRuntime = {
       abiVersion: () => 4,
-      coreVersion: () => '0.4.1',
+      coreVersion: () => '0.4.2',
       foldableEventTypes: () => ['user/message'],
       liveEventTypes: () => ['user/message'],
       projectionInit: () => ({ mode: null, promoted: false }),
@@ -216,7 +216,7 @@ describe('anchored-preset TS shell', () => {
     let assembleCalls = 0
     const spyRuntime = {
       abiVersion: () => 4,
-      coreVersion: () => '0.4.1',
+      coreVersion: () => '0.4.2',
       foldableEventTypes: () => ['user/message'],
       liveEventTypes: () => ['user/message'],
       projectionInit: () => ({ mode: null, promoted: false }),
@@ -281,6 +281,31 @@ describe('anchored-preset TS shell', () => {
     host.claimMessage(unknown, '修复登录报错')
     expect(host.activeRestrictions.has('s-unknown')).toBe(false)
 
+    host.disposePlugin()
+  })
+
+  it('emits zero-secret debug summary only when debug=true', async () => {
+    const debugLines: string[] = []
+    const host = createMockHost()
+    ;(host.ctx as unknown as { logger: (name: string) => { warn: (m: string) => void; debug: (m: string) => void } }).logger = () => ({
+      warn: () => {},
+      debug: (m: string) => {
+        debugLines.push(m)
+      },
+    })
+
+    const secretPrompt = '修复 SECRET_TOKEN_12345 报错'
+    await apply(host.ctx, { ...Config(), debug: false })
+    host.claimMessage(host.createAgent('s-dbg-off'), secretPrompt)
+    expect(debugLines).toHaveLength(0)
+    host.disposePlugin()
+
+    await apply(host.ctx, { ...Config(), debug: true })
+    host.claimMessage(host.createAgent('s-dbg-on'), secretPrompt)
+    expect(debugLines).toHaveLength(1)
+    expect(debugLines[0]).toContain('mode=spec')
+    expect(debugLines[0]).toContain('tools=')
+    expect(debugLines[0]).not.toContain('SECRET_TOKEN_12345')
     host.disposePlugin()
   })
 })

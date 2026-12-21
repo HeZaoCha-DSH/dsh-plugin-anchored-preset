@@ -123,6 +123,16 @@ function warn(ctx: Context, message: string): void {
   console.warn(message)
 }
 
+function debugLog(ctx: Context, config: Config, message: string): void {
+  if (!config.debug) return
+  try {
+    const logger = ctx.logger?.('anchored-preset') as { debug?: (msg: string) => void } | undefined
+    logger?.debug?.(message)
+  } catch {
+    // Diagnostics must never affect execution.
+  }
+}
+
 function executeDirective(
   ctx: Context,
   rt: AnchoredRuntimeBinding,
@@ -259,6 +269,12 @@ export async function applyWithRuntime(
         }
       }
       executeDirective(ctx, rt, handles, agent, directive)
+      const allowCount = directive.restrictAllow?.length ?? facts.visibleTools.length
+      debugLog(
+        ctx,
+        config,
+        `anchored-preset: mode=${directive.effectiveMode ?? 'none'} tools=${facts.visibleTools.length}->${allowCount} fallback=${directive.fallbackReason ?? 'none'}`,
+      )
     }
   }
 

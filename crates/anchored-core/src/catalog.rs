@@ -203,7 +203,9 @@ pub fn resolve_bootstrap_catalog(req: &CatalogRequest<'_>) -> CatalogDecision {
         };
     }
 
-    let inferred_team = visible.contains("team_task_list");
+    let inferred_team = visible.contains("team_task_list")
+        || visible.contains("team_task_create")
+        || visible.contains("send_message");
     let mut selected = Vec::new();
     let mut seen: HashSet<&'static str> = HashSet::new();
     let mut push_if_restrictable = |candidate: &'static str| {
@@ -463,6 +465,45 @@ mod tests {
             assert!(ops.contains(&expected.to_owned()), "missing {expected}");
         }
         assert!(!ops.contains(&"web_search".to_owned()));
+    }
+
+    #[test]
+    fn retains_team_task_tools_when_inferred_from_create_or_send_message() {
+        let tools: Vec<String> = [
+            "pwsh",
+            "read",
+            "write",
+            "team_task_create",
+            "team_task_get",
+            "team_task_update",
+            "send_message",
+            "web_search",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+
+        let decision = resolve_bootstrap_catalog(&CatalogRequest {
+            mode: AnchorMode::ReactBuild,
+            promoted: false,
+            visible_tools: &tools,
+            inherited_tools: &tools,
+            plan_active: false,
+        })
+        .restrict_allow
+        .unwrap();
+        for expected in [
+            "team_task_create",
+            "team_task_get",
+            "team_task_update",
+            "send_message",
+        ] {
+            assert!(
+                decision.contains(&expected.to_owned()),
+                "missing {expected}"
+            );
+        }
+        assert!(!decision.contains(&"web_search".to_owned()));
     }
 
     #[test]
