@@ -20,7 +20,7 @@ describe('anchored_core.node native contract', () => {
     const rt = loadAnchoredRuntime(defaultCoreConfigJson())
     try {
       expect(rt.abiVersion()).toBe(EXPECTED_ABI_VERSION)
-      expect(rt.coreVersion()).toBe('0.4.2')
+      expect(rt.coreVersion()).toBe('0.4.3')
       expect(rt.foldableEventTypes()).toEqual([
         'user/message',
         'tool/call',

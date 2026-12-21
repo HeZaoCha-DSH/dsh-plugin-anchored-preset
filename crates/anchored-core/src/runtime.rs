@@ -340,7 +340,10 @@ mod tests {
             }),
             &facts,
         );
-        assert_eq!(d1.restrict_allow, Some(vec!["pwsh".into(), "read".into()]));
+        assert_eq!(
+            d1.restrict_allow,
+            Some(vec!["pwsh".into(), "read".into(), "web_search".into()])
+        );
         assert_eq!(d1.suppress_contexts, Some(true));
 
         let d2 = rt.prepare("s1", SessionAnchorState::default(), None, &facts);

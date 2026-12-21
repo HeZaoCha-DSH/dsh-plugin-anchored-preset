@@ -100,14 +100,21 @@ pub fn resolve_bootstrap_catalog(req: &CatalogRequest<'_>) -> CatalogDecision {
     let (required_extra, optional): (&[&str], &[&str]) = match effective_mode {
         AnchorMode::SpecFix => (&["read", "edit"], &["apply_patch"]),
         AnchorMode::ReactBuild => (&["read", "write"], &["apply_patch"]),
-        AnchorMode::GeneralWeak => (&["read"], &[]),
+        AnchorMode::GeneralWeak => (&["read"], &["web_search", "web_fetch", "anysearch_search"]),
         AnchorMode::PlanMode => (
             &["read"],
             &["glob", "grep", "ask_user_question", "exit_plan_mode"],
         ),
         AnchorMode::WebResearch => (
             &["read"],
-            &["web_search", "web_fetch", "write", "ask_user_question"],
+            &[
+                "web_search",
+                "web_fetch",
+                "anysearch_search",
+                "anysearch_batch_search",
+                "write",
+                "ask_user_question",
+            ],
         ),
         AnchorMode::OfficeDoc => (
             &["read", "write"],
@@ -181,7 +188,12 @@ pub fn resolve_bootstrap_catalog(req: &CatalogRequest<'_>) -> CatalogDecision {
     // Specialized anchors must find at least one domain capability tool;
     // otherwise fail open so MCP or custom plugin tools remain visible.
     let domain_check: Option<&[&str]> = match effective_mode {
-        AnchorMode::WebResearch => Some(&["web_search", "web_fetch"]),
+        AnchorMode::WebResearch => Some(&[
+            "web_search",
+            "web_fetch",
+            "anysearch_search",
+            "anysearch_batch_search",
+        ]),
         AnchorMode::Orchestration => Some(&["subagent", "subagent_fork", "workflow", "ralph"]),
         AnchorMode::InteractiveOps => Some(&[
             "terminal_open",
@@ -504,6 +516,93 @@ mod tests {
             );
         }
         assert!(!decision.contains(&"web_search".to_owned()));
+    }
+
+    #[test]
+    fn exposes_web_and_anysearch_tools_for_web_research_and_general_weak_only() {
+        let tools: Vec<String> = [
+            "pwsh",
+            "read",
+            "edit",
+            "write",
+            "web_search",
+            "web_fetch",
+            "anysearch_search",
+            "anysearch_batch_search",
+            "subagent",
+            "run_code",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+
+        let web = resolve_bootstrap_catalog(&CatalogRequest {
+            mode: AnchorMode::WebResearch,
+            promoted: false,
+            visible_tools: &tools,
+            inherited_tools: &tools,
+            plan_active: false,
+        })
+        .restrict_allow
+        .unwrap();
+        for expected in [
+            "pwsh",
+            "read",
+            "web_search",
+            "web_fetch",
+            "anysearch_search",
+            "anysearch_batch_search",
+            "write",
+        ] {
+            assert!(web.contains(&expected.to_owned()), "web missing {expected}");
+        }
+        assert!(!web.contains(&"edit".to_owned()));
+        assert!(!web.contains(&"subagent".to_owned()));
+        assert!(!web.contains(&"run_code".to_owned()));
+
+        let weak = resolve_bootstrap_catalog(&CatalogRequest {
+            mode: AnchorMode::GeneralWeak,
+            promoted: false,
+            visible_tools: &tools,
+            inherited_tools: &tools,
+            plan_active: false,
+        })
+        .restrict_allow
+        .unwrap();
+        assert_eq!(
+            weak,
+            vec![
+                "pwsh",
+                "read",
+                "web_search",
+                "web_fetch",
+                "anysearch_search"
+            ]
+        );
+
+        let spec = resolve_bootstrap_catalog(&CatalogRequest {
+            mode: AnchorMode::SpecFix,
+            promoted: false,
+            visible_tools: &tools,
+            inherited_tools: &tools,
+            plan_active: false,
+        })
+        .restrict_allow
+        .unwrap();
+        assert!(!spec.contains(&"web_search".to_owned()));
+        assert!(!spec.contains(&"anysearch_search".to_owned()));
+
+        let react = resolve_bootstrap_catalog(&CatalogRequest {
+            mode: AnchorMode::ReactBuild,
+            promoted: false,
+            visible_tools: &tools,
+            inherited_tools: &tools,
+            plan_active: false,
+        })
+        .restrict_allow
+        .unwrap();
+        assert!(!react.contains(&"web_search".to_owned()));
+        assert!(!react.contains(&"anysearch_search".to_owned()));
     }
 
     #[test]

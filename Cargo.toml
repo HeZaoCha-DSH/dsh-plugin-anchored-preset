@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/anchored-core", "crates/anchored-napi"]
 
 [workspace.package]
-version = "0.4.2"
+version = "0.4.3"
 edition = "2024"
 rust-version = "1.88"
 license = "MIT"
@@ -11,7 +11,7 @@ authors = ["HarnessAgent contributors"]
 publish = false
 
 [workspace.dependencies]
-anchored-core = { path = "crates/anchored-core", version = "0.4.2" }
+anchored-core = { path = "crates/anchored-core", version = "0.4.3" }
 fastrand = "2"
 napi = { version = "3.16", default-features = false, features = ["napi8"] }
 napi-build = "2.6"
