@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "anchored-core"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "fastrand",
  "serde",
@@ -14,7 +14,7 @@ dependencies = [
 
 [[package]]
 name = "anchored-napi"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anchored-core",
  "napi",

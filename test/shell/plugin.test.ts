@@ -147,7 +147,7 @@ describe('anchored-preset TS shell', () => {
     host.seedProjectionState('session-safe', { mode: 'spec', promoted: false })
     const brokenRuntime = {
       abiVersion: () => 4,
-      coreVersion: () => '0.4.0',
+      coreVersion: () => '0.4.1',
       foldableEventTypes: () => ['user/message'],
       liveEventTypes: () => ['user/message'],
       projectionInit: () => ({ mode: null, promoted: false }),
@@ -178,7 +178,7 @@ describe('anchored-preset TS shell', () => {
     host.seedProjectionState('session-assemble-boom', { mode: 'spec', promoted: true })
     const boomRuntime = {
       abiVersion: () => 4,
-      coreVersion: () => '0.4.0',
+      coreVersion: () => '0.4.1',
       foldableEventTypes: () => ['user/message'],
       liveEventTypes: () => ['user/message'],
       projectionInit: () => ({ mode: null, promoted: false }),
@@ -216,7 +216,7 @@ describe('anchored-preset TS shell', () => {
     let assembleCalls = 0
     const spyRuntime = {
       abiVersion: () => 4,
-      coreVersion: () => '0.4.0',
+      coreVersion: () => '0.4.1',
       foldableEventTypes: () => ['user/message'],
       liveEventTypes: () => ['user/message'],
       projectionInit: () => ({ mode: null, promoted: false }),
