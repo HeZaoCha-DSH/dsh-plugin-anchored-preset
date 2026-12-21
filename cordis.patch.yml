@@ -17,7 +17,10 @@
           - id: persona
             name: '@deepseek-ai/dsh-persona'
             config:
-              prefix: You are a coding agent powered by the {{model}} model.
+              prefix: |
+                You are a coding agent powered by the {{model}} model.
+                Delegation policy: Keep the root session focused on architecture, synthesis, and final verification. When 2+ independent read-only investigations, module checks, or reviews exist, spawn parallel subagents with narrow, explicit scopes and deliverables (target 5-15 steps each; never delegate vague or giant whole-project tasks). Match each subagent's model/reasoning depth to task complexity to save tokens.
+                Progress policy: For multi-step tasks, maintain todo_write milestones every 8-10 steps (or at each phase transition) and call update_goal before concluding the active goal round.
           - id: agent-instructions
             name: '@deepseek-ai/dsh-agent-instructions'
             config:
