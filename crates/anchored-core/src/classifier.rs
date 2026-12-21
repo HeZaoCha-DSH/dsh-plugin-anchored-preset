@@ -200,6 +200,16 @@ const WEB_CUES: &[(&str, u32)] = &[
     ("最新资讯", 4),
     ("最新价格", 4),
     ("抓取网页", 5),
+    ("查一下", 4),
+    ("搜一下", 4),
+    ("查查", 4),
+    ("帮我搜", 4),
+    ("官网", 4),
+    ("新闻", 4),
+    ("天气", 4),
+    ("行情", 4),
+    ("实时", 3),
+    ("anysearch", 5),
     ("访问链接", 4),
     ("打开网址", 4),
     ("web_search", 5),
@@ -556,6 +566,22 @@ mod tests {
                 DEFAULT_MAX_CLASSIFY_BYTES
             ),
             AnchorMode::WebResearch
+        );
+        assert_eq!(
+            classify_task("今天黄金行情怎么样", DEFAULT_MAX_CLASSIFY_BYTES),
+            AnchorMode::WebResearch
+        );
+        assert_eq!(
+            classify_task("帮我查一下 DeepSeek 官网", DEFAULT_MAX_CLASSIFY_BYTES),
+            AnchorMode::WebResearch
+        );
+        assert_eq!(
+            classify_task("用 anysearch 批量查资料", DEFAULT_MAX_CLASSIFY_BYTES),
+            AnchorMode::WebResearch
+        );
+        assert_eq!(
+            classify_task("实时日志报错排查修复", DEFAULT_MAX_CLASSIFY_BYTES),
+            AnchorMode::SpecFix
         );
         assert_eq!(
             classify_task(

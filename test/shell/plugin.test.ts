@@ -16,7 +16,7 @@ describe('anchored-preset TS shell', () => {
 
     host.claimMessage(agent, '你好，今天能做什么？')
     expect(host.getAllCalls()).toBe(2)
-    expect(host.activeRestrictions.get('session-qa')).toEqual(['pwsh', 'read'])
+    expect(host.activeRestrictions.get('session-qa')).toEqual(['pwsh', 'read', 'web_search', 'web_fetch'])
     expect(host.activeSuppressions.get('session-qa')).toBe(1)
 
     host.emitSessionEvent(agent.session, { type: 'turn/end' } as unknown as SessionEvent)
@@ -147,7 +147,7 @@ describe('anchored-preset TS shell', () => {
     host.seedProjectionState('session-safe', { mode: 'spec', promoted: false })
     const brokenRuntime = {
       abiVersion: () => 4,
-      coreVersion: () => '0.4.2',
+      coreVersion: () => '0.4.4',
       foldableEventTypes: () => ['user/message'],
       liveEventTypes: () => ['user/message'],
       projectionInit: () => ({ mode: null, promoted: false }),
@@ -178,7 +178,7 @@ describe('anchored-preset TS shell', () => {
     host.seedProjectionState('session-assemble-boom', { mode: 'spec', promoted: true })
     const boomRuntime = {
       abiVersion: () => 4,
-      coreVersion: () => '0.4.2',
+      coreVersion: () => '0.4.4',
       foldableEventTypes: () => ['user/message'],
       liveEventTypes: () => ['user/message'],
       projectionInit: () => ({ mode: null, promoted: false }),
@@ -216,7 +216,7 @@ describe('anchored-preset TS shell', () => {
     let assembleCalls = 0
     const spyRuntime = {
       abiVersion: () => 4,
-      coreVersion: () => '0.4.2',
+      coreVersion: () => '0.4.4',
       foldableEventTypes: () => ['user/message'],
       liveEventTypes: () => ['user/message'],
       projectionInit: () => ({ mode: null, promoted: false }),
