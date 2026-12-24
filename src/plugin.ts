@@ -31,8 +31,8 @@ const PROJECTION_KEY = 'agentOfficeAnchoredBootstrap'
 const PROJECTION_STATE_VERSION = 2
 
 const ANCHORED_WORKFLOW_POLICY = [
-  'Delegation policy: Keep the root session focused on architecture, synthesis, and final verification. When 2+ independent read-only investigations, module checks, or reviews exist, spawn parallel subagents with narrow, explicit scopes and deliverables (target 5-15 steps each; never delegate vague or giant whole-project tasks). Match each subagent model/reasoning depth to task complexity.',
-  'Progress policy: Maintain todo_write milestones every 8-10 steps (or at phase transitions) and call update_goal before concluding the active goal round.',
+  'Delegation & team policy: Keep the root session focused on architecture, synthesis, and final verification. Handle trivial single-file edits directly; whenever 2+ independent read-only investigations, module implementations, test tracks, or reviews exist — or when team mode (team_task_*) is enabled — decompose work on the task board (team_task_create) and spawn parallel subagents (subagent) with narrow scopes and explicit deliverables (target 5-15 steps each; right-size model/reasoning depth to task complexity).',
+  'Progress policy: Maintain todo_write / team_task_update milestones every 8-10 steps (or at phase transitions) and call update_goal before concluding the active goal round.',
   'Search hygiene: On large repositories, avoid unanchored repo-root glob("*", "**/Cargo.toml", etc.) that can time out; scope path to a single package or use stride_context_pack / stride_outline.',
 ].join('\n')
 
