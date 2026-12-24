@@ -32,6 +32,9 @@ const TEAM_OVERLAY_TOOLS: &[&str] = &[
     "wait_agent",
     "send_message",
     "list_agents",
+    "list_subagent_models",
+    "workflow",
+    "todo_write",
 ];
 
 /// Borrowed input to [`resolve_bootstrap_catalog`].
