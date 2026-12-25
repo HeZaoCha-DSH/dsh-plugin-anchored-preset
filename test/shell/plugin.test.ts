@@ -146,8 +146,8 @@ describe('anchored-preset TS shell', () => {
     const host = createMockHost()
     host.seedProjectionState('session-safe', { mode: 'spec', promoted: false })
     const brokenRuntime = {
-      abiVersion: () => 4,
-      coreVersion: () => '0.4.4',
+      abiVersion: () => 5,
+      coreVersion: () => '0.5.0',
       foldableEventTypes: () => ['user/message'],
       liveEventTypes: () => ['user/message'],
       projectionInit: () => ({ mode: null, promoted: false }),
@@ -177,8 +177,8 @@ describe('anchored-preset TS shell', () => {
     const host = createMockHost()
     host.seedProjectionState('session-assemble-boom', { mode: 'spec', promoted: true })
     const boomRuntime = {
-      abiVersion: () => 4,
-      coreVersion: () => '0.4.4',
+      abiVersion: () => 5,
+      coreVersion: () => '0.5.0',
       foldableEventTypes: () => ['user/message'],
       liveEventTypes: () => ['user/message'],
       projectionInit: () => ({ mode: null, promoted: false }),
@@ -215,8 +215,8 @@ describe('anchored-preset TS shell', () => {
     host.seedProjectionState('session-sub', { mode: 'spec', promoted: false })
     let assembleCalls = 0
     const spyRuntime = {
-      abiVersion: () => 4,
-      coreVersion: () => '0.4.4',
+      abiVersion: () => 5,
+      coreVersion: () => '0.5.0',
       foldableEventTypes: () => ['user/message'],
       liveEventTypes: () => ['user/message'],
       projectionInit: () => ({ mode: null, promoted: false }),
@@ -307,5 +307,59 @@ describe('anchored-preset TS shell', () => {
     expect(debugLines[0]).toContain('tools=')
     expect(debugLines[0]).not.toContain('SECRET_TOKEN_12345')
     host.disposePlugin()
+  })
+
+  it('activates Full-Power mode via prompt intent or command sync without losing anchored guardrails', async () => {
+    const fpSymbol = Symbol.for('dsh.harness.fullPowerSessions')
+    delete (globalThis as Record<symbol, unknown>)[fpSymbol]
+    const host = createMockHost()
+    try {
+      await apply(host.ctx, Config())
+
+      // 1. Prompt intent opens Full-Power on Turn 1: full tools unlocked, FULL-POWER persona, shared Map populated
+      const fpAgent = host.createAgent('s-fp-intent')
+      host.claimMessage(fpAgent, '开启满血模式，不计token彻底重构认证模块')
+      expect(host.activeRestrictions.has('s-fp-intent')).toBe(false)
+      expect(host.activeSuppressions.has('s-fp-intent')).toBe(false)
+
+      const fpMap = (globalThis as Record<symbol, unknown>)[fpSymbol] as Map<string, { enabled: boolean; source: string; updatedAt: number }> | undefined
+      expect(fpMap?.get('s-fp-intent')?.enabled).toBe(true)
+      expect(fpMap?.get('s-fp-intent')?.source).toBe('intent')
+
+      const fpPrompt = await host.assemblePrompt(fpAgent, {
+        sections: [
+          makeSection('deployment:persona-prefix', 0, 'Default'),
+          makeSection('tool:pwsh', 1010, 'PowerShell guidance'),
+        ],
+        contexts: [],
+        variables: {},
+      })
+      expect(fpPrompt.sections.map((s) => s.name)).toEqual(['anchored-persona', 'tool:pwsh'])
+      expect(fpPrompt.sections[0]?.text).toContain('FULL-POWER MODE')
+      expect(fpPrompt.sections[0]?.text).toContain('Subagent model & prompt contract')
+
+      // 2. Normal Turn-1 session can be toggled to Full-Power mid-session via shared command Map
+      const cmdAgent = host.createAgent('s-fp-cmd')
+      host.claimMessage(cmdAgent, '修复报错')
+      expect(host.activeRestrictions.get('s-fp-cmd')).toEqual(['pwsh', 'read', 'edit'])
+      fpMap?.set('s-fp-cmd', { enabled: true, source: 'command', updatedAt: Date.now() })
+
+      const cmdPrompt = await host.assemblePrompt(cmdAgent, {
+        sections: [
+          makeSection('deployment:persona-prefix', 0, 'Default'),
+          makeSection('tool:pwsh', 1010, 'PowerShell guidance'),
+        ],
+        contexts: [],
+        variables: {},
+      })
+      expect(host.activeRestrictions.has('s-fp-cmd')).toBe(false)
+      expect(cmdPrompt.sections[0]?.text).toContain('FULL-POWER MODE')
+
+      host.disposeAgent(fpAgent)
+      expect(fpMap?.has('s-fp-intent')).toBe(false)
+      host.disposePlugin()
+    } finally {
+      delete (globalThis as Record<symbol, unknown>)[fpSymbol]
+    }
   })
 })

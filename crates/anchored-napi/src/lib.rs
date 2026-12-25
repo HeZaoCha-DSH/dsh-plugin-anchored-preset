@@ -19,13 +19,14 @@ use napi_derive::napi;
 use crate::convert::{extract_message_view, extract_session_event};
 
 /// Binary ABI version checked by the TypeScript loader at startup.
-pub const ABI_VERSION: u32 = 4;
+pub const ABI_VERSION: u32 = 5;
 
 /// Durable projection state exchanged with `ctx.sessionProjections`.
 #[napi(object)]
 pub struct ProjectionState {
     pub mode: Either<String, Null>,
     pub promoted: bool,
+    pub full_power: Option<bool>,
 }
 
 /// Observed host facts for one agent at a decision boundary.
@@ -44,6 +45,7 @@ pub struct Directive {
     pub suppress_contexts: Option<bool>,
     pub effective_mode: Option<String>,
     pub fallback_reason: Option<String>,
+    pub full_power: Option<bool>,
 }
 
 /// Result of feeding one live `session/event` into `AnchoredRuntime`.
@@ -79,6 +81,7 @@ impl From<CoreDirective> for Directive {
             suppress_contexts: d.suppress_contexts,
             effective_mode: d.effective_mode.map(|m| m.as_str().to_owned()),
             fallback_reason: d.fallback_reason.map(str::to_owned),
+            full_power: d.full_power,
         }
     }
 }
@@ -102,6 +105,7 @@ impl From<ProjectionState> for SessionAnchorState {
         Self {
             mode: mode_str.and_then(AnchorMode::parse),
             promoted: s.promoted,
+            full_power: s.full_power.unwrap_or(false),
         }
     }
 }
@@ -114,6 +118,7 @@ impl From<SessionAnchorState> for ProjectionState {
                 None => Either::B(Null),
             },
             promoted: s.promoted,
+            full_power: s.full_power.then_some(true),
         }
     }
 }
@@ -274,6 +279,19 @@ impl AnchoredRuntime {
                     keep: plan.keep,
                 }))
         })
+    }
+
+    /// Return whether `sessionId` currently runs in Full-Power mode.
+    #[napi]
+    pub fn is_full_power(&self, session_id: String) -> bool {
+        self.rt.is_full_power(&session_id)
+    }
+
+    /// Explicitly toggle Full-Power mode for `sessionId` and emit a reconciliation directive.
+    #[napi]
+    pub fn set_full_power(&mut self, session_id: String, enabled: bool) -> Result<Directive> {
+        let rt = &mut self.rt;
+        guarded_sync(|| Ok(rt.set_full_power(&session_id, enabled).into()))
     }
 
     /// Clear all tracked sessions on plugin unload.

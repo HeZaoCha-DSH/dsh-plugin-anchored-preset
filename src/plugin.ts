@@ -29,16 +29,50 @@ export { Config }
 
 const PROJECTION_KEY = 'agentOfficeAnchoredBootstrap'
 const PROJECTION_STATE_VERSION = 2
+const FULL_POWER_SYMBOL = Symbol.for('dsh.harness.fullPowerSessions')
+const MAX_SHARED_FULL_POWER_SESSIONS = 256
+
+interface SharedFullPowerEntry {
+  enabled: boolean
+  source: 'intent' | 'command' | 'config'
+  updatedAt: number
+}
+
+function getSharedFullPowerMap(): Map<string, SharedFullPowerEntry> {
+  const g = globalThis as Record<symbol, unknown>
+  let map = g[FULL_POWER_SYMBOL]
+  if (!(map instanceof Map)) {
+    map = new Map<string, SharedFullPowerEntry>()
+    g[FULL_POWER_SYMBOL] = map
+  }
+  return map as Map<string, SharedFullPowerEntry>
+}
+
+function syncSharedFullPower(sessionId: string, enabled: boolean, source: 'intent' | 'command' | 'config'): void {
+  const map = getSharedFullPowerMap()
+  const existing = map.get(sessionId)
+  if (existing?.source === 'command' && source === 'intent') return
+  if (map.has(sessionId)) map.delete(sessionId)
+  while (map.size >= MAX_SHARED_FULL_POWER_SESSIONS) {
+    const oldest = map.keys().next().value
+    if (oldest === undefined) break
+    map.delete(oldest)
+  }
+  map.set(sessionId, { enabled, source, updatedAt: Date.now() })
+}
 
 const ANCHORED_WORKFLOW_POLICY = [
-  'Delegation & team policy: Keep the root session focused on architecture, synthesis, and final verification. Handle trivial single-file edits directly; whenever 2+ independent read-only investigations, module implementations, test tracks, or reviews exist — or when team mode (team_task_*) is enabled — decompose work on the task board (team_task_create) and spawn parallel subagents (subagent) with narrow scopes and explicit deliverables (target 5-15 steps each; right-size model/reasoning depth to task complexity).',
-  'Progress policy: Maintain todo_write / team_task_update milestones every 8-10 steps (or at phase transitions) and call update_goal before concluding the active goal round.',
-  'Search hygiene: On large repositories, avoid unanchored repo-root glob("*", "**/Cargo.toml", etc.) that can time out; scope path to a single package or use stride_context_pack / stride_outline.',
+  'Turn-1 grounding: Emit initial targeted read/search tool calls (`read`, `glob`, `grep`, `stride_context_pack`, `stride_outline`) early rather than stalling in long ungrounded pre-reasoning.',
+  'Native tool discipline: Prefer native structured tools (`read`, `glob`, `grep`, `edit`, `write`, `stride_*`) over spawning `pwsh`/`bash` shells just to read files or search text.',
+  'Subagent model & prompt contract: NEVER pass `reasoning_effort` to `subagent` unless you also pass explicit `provider` + `model` verified via `list_subagent_models` in the current session; omit overrides to inherit safe defaults. Structure every `subagent` prompt cleanly (`[Objective]`, `[Scoped Files/Context]`, `[Allowed Tools & Constraints]`, `[Expected Output]`, target 5-15 steps).',
+  'Delegation & team policy: Keep the root session focused on architecture, synthesis, and final verification. Handle trivial single-file edits directly; whenever 2+ independent read-only investigations, module implementations, test tracks, or reviews exist — or when team mode (`team_task_*`) is enabled — decompose work on the task board (`team_task_create`) and spawn parallel bounded subagents (`subagent`).',
+  'Progress & search hygiene: Maintain `todo_write` / `team_task_update` milestones every 8-10 steps (or at phase transitions) and call `update_goal` before concluding the active goal round. On large repositories, scope `glob` to target subdirectories or use `stride_context_pack` / `stride_outline`.',
 ].join('\n')
 
 const stateSchema = z.object({
   mode: z.enum(ANCHOR_MODES).nullable(),
   promoted: z.boolean(),
+  fullPower: z.boolean().optional(),
 })
 
 interface SessionHandles {
@@ -222,6 +256,10 @@ export async function applyWithRuntime(
   const handles = new Map<string, SessionHandles>()
 
   function cleanupSession(sessionId: string): void {
+    const map = getSharedFullPowerMap()
+    if (map.get(sessionId)?.source === 'intent') {
+      map.delete(sessionId)
+    }
     const entry = handles.get(sessionId)
     if (entry === undefined) return
     handles.delete(sessionId)
@@ -260,6 +298,9 @@ export async function applyWithRuntime(
 
     const facts = collectFacts(ctx, agent, persisted.promoted)
     const directive = rt.prepare(agent.session.id, persisted, claimed ?? null, facts)
+    if (directive.fullPower !== undefined && directive.fullPower !== null) {
+      syncSharedFullPower(agent.session.id, directive.fullPower, 'intent')
+    }
     if (
       (directive.effectiveMode !== undefined && directive.effectiveMode !== null) ||
       (directive.restrictAllow !== undefined && directive.restrictAllow !== null) ||
@@ -275,6 +316,14 @@ export async function applyWithRuntime(
         }
       }
       executeDirective(ctx, rt, handles, agent, directive)
+      const sharedEntry = getSharedFullPowerMap().get(agent.session.id)
+      if (
+        (sharedEntry?.source === 'command' || sharedEntry?.source === 'config') &&
+        typeof rt.setFullPower === 'function'
+      ) {
+        const overrideDirective = rt.setFullPower(agent.session.id, sharedEntry.enabled)
+        executeDirective(ctx, rt, handles, agent, overrideDirective)
+      }
       const allowCount = directive.restrictAllow?.length ?? facts.visibleTools.length
       debugLog(
         ctx,
@@ -300,6 +349,9 @@ export async function applyWithRuntime(
       if (entry === undefined) return
       guard(`session/event(${event.type})`, () => {
         const outcome = rt.onSessionEvent(session.id, event)
+        if (outcome.directive.fullPower !== undefined && outcome.directive.fullPower !== null) {
+          syncSharedFullPower(session.id, outcome.directive.fullPower, 'intent')
+        }
         executeDirective(ctx, rt, handles, entry.agent, outcome.directive)
         if (outcome.needsFacts) {
           // Lift our own Turn-1 restriction before reading `getAll(agent)` so the new
@@ -331,6 +383,19 @@ export async function applyWithRuntime(
       guard('assemble/hydrate', () => prepare(agent))
     }
     if (!handles.has(agent.session.id)) return assembled
+
+    const sharedEntry = getSharedFullPowerMap().get(agent.session.id)
+    if (
+      (sharedEntry?.source === 'command' || sharedEntry?.source === 'config') &&
+      typeof rt.isFullPower === 'function' &&
+      typeof rt.setFullPower === 'function' &&
+      rt.isFullPower(agent.session.id) !== sharedEntry.enabled
+    ) {
+      guard('assemble/fullPowerSync', () => {
+        const overrideDirective = rt.setFullPower!(agent.session.id, sharedEntry.enabled)
+        executeDirective(ctx, rt, handles, agent, overrideDirective)
+      })
+    }
 
     const modelId = context.modelSelection?.model ?? agent.options.model
     const sectionViews: SectionInput[] = assembled.sections.map((section) => ({

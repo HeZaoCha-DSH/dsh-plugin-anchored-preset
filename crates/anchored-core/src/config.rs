@@ -28,6 +28,8 @@ pub struct CoreConfig {
     pub preserve_guardrail_sections: bool,
     /// Suppress optional runtime contexts once anchored.
     pub suppress_optional_contexts: bool,
+    /// Automatically detect Full-Power ("满血模式") prompts on user messages.
+    pub full_power_auto_detect: bool,
     /// Maximum UTF-8 prefix bytes inspected by the classifier.
     pub max_classify_bytes: usize,
     /// Host section orders resolved via `ctx.systemPrompt.getSectionOrder(...)`
@@ -42,6 +44,7 @@ impl Default for CoreConfig {
             promote_on_turn_end: true,
             preserve_guardrail_sections: true,
             suppress_optional_contexts: true,
+            full_power_auto_detect: true,
             max_classify_bytes: DEFAULT_MAX_CLASSIFY_BYTES,
             preserved_section_orders: Vec::new(),
         }
@@ -100,6 +103,7 @@ mod tests {
             "promoteOnTurnEnd": true,
             "preserveGuardrailSections": true,
             "suppressOptionalContexts": true,
+            "fullPowerAutoDetect": true,
             "maxClassifyBytes": 32768,
             "preservedSectionOrders": [500, 600, 800, 9900]
         }"#
@@ -112,6 +116,7 @@ mod tests {
         assert!(cfg.promote_on_turn_end);
         assert!(cfg.preserve_guardrail_sections);
         assert!(cfg.suppress_optional_contexts);
+        assert!(cfg.full_power_auto_detect);
         assert_eq!(cfg.max_classify_bytes, 32_768);
         assert_eq!(
             cfg.preserved_section_orders,
@@ -125,19 +130,19 @@ mod tests {
         assert!(CoreConfig::from_json("{}").is_err());
         assert!(
             CoreConfig::from_json(
-                r#"{"schemaVersion":1,"promoteOnTurnEnd":true,"preserveGuardrailSections":true,"suppressOptionalContexts":true,"maxClassifyBytes":32768,"preservedSectionOrders":[]}"#
+                r#"{"schemaVersion":1,"promoteOnTurnEnd":true,"preserveGuardrailSections":true,"suppressOptionalContexts":true,"fullPowerAutoDetect":true,"maxClassifyBytes":32768,"preservedSectionOrders":[]}"#
             )
             .is_err()
         );
         assert!(
             CoreConfig::from_json(
-                r#"{"schemaVersion":2,"promoteOnTurnEnd":true,"preserveGuardrailSections":true,"suppressOptionalContexts":true,"maxClassifyBytes":16,"preservedSectionOrders":[]}"#
+                r#"{"schemaVersion":2,"promoteOnTurnEnd":true,"preserveGuardrailSections":true,"suppressOptionalContexts":true,"fullPowerAutoDetect":true,"maxClassifyBytes":16,"preservedSectionOrders":[]}"#
             )
             .is_err()
         );
         assert!(
             CoreConfig::from_json(
-                r#"{"schemaVersion":2,"promoteOnTurnEnd":true,"preserveGuardrailSections":true,"suppressOptionalContexts":true,"maxClassifyBytes":32768,"preservedSectionOrders":[],"extra":1}"#
+                r#"{"schemaVersion":2,"promoteOnTurnEnd":true,"preserveGuardrailSections":true,"suppressOptionalContexts":true,"fullPowerAutoDetect":true,"maxClassifyBytes":32768,"preservedSectionOrders":[],"extra":1}"#
             )
             .is_err()
         );

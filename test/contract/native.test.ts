@@ -20,7 +20,7 @@ describe('anchored_core.node native contract', () => {
     const rt = loadAnchoredRuntime(defaultCoreConfigJson())
     try {
       expect(rt.abiVersion()).toBe(EXPECTED_ABI_VERSION)
-      expect(rt.coreVersion()).toBe('0.4.4')
+      expect(rt.coreVersion()).toBe('0.5.0')
       expect(rt.foldableEventTypes()).toEqual([
         'user/message',
         'tool/call',
@@ -179,11 +179,48 @@ describe('anchored_core.node native contract', () => {
       promoteOnTurnEnd: true,
       preserveGuardrailSections: true,
       clearOptionalContexts: true,
+      fullPowerAutoDetect: true,
       maxClassifyBytes: 32_768,
       skipSubagents: true,
       targetPresets: ['anchored'],
       debug: false,
     })
     expect(() => Config({ maxClassifyBytes: 16 } as ReturnType<typeof Config>)).toThrow()
+  })
+
+  it('supports Full-Power ("满血模式") intent detection, negation guard, and manual toggle', () => {
+    const rt = loadAnchoredRuntime(defaultCoreConfigJson())
+    try {
+      const s0 = rt.projectionInit()
+      const negated = rt.projectionApply(s0, {
+        type: 'user/message',
+        data: { source: { kind: 'user' }, content: [{ type: 'text', text: '不要满血模式，帮我修复登录报错' }] },
+      })
+      expect(negated?.mode).toBe('spec')
+      expect(Boolean(negated?.fullPower)).toBe(false)
+
+      const fpDir = rt.prepare(
+        'fp-session',
+        rt.projectionInit(),
+        { source: { kind: 'user' }, content: [{ type: 'text', text: '开启满血模式，不计token消耗重构核心逻辑' }] },
+        { visibleTools: ['pwsh', 'read', 'edit', 'jira_sync'], inheritedTools: ['pwsh', 'read', 'edit', 'jira_sync'], planActive: false },
+      )
+      expect(fpDir.fullPower).toBe(true)
+      expect(fpDir.restrictAllow).toBeUndefined()
+      expect(rt.isFullPower?.('fp-session')).toBe(true)
+
+      const fpPlan = rt.assemblePrompt('fp-session', 'deepseek-v3.2', false, [
+        { name: 'deployment:persona-prefix', order: 0, hasText: true },
+        { name: 'tool:pwsh', order: 1010, hasText: true },
+      ])
+      expect(fpPlan?.personaText).toContain('FULL-POWER MODE')
+      expect(fpPlan?.keep).toEqual([1])
+
+      const exitDir = rt.setFullPower?.('fp-session', false)
+      expect(exitDir?.fullPower).toBe(false)
+      expect(rt.isFullPower?.('fp-session')).toBe(false)
+    } finally {
+      rt.dispose()
+    }
   })
 })

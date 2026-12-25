@@ -8,12 +8,12 @@
 use std::collections::HashMap;
 
 use crate::catalog::{CatalogRequest, resolve_bootstrap_catalog};
-use crate::classifier::{AnchorMode, classify_task};
+use crate::classifier::{AnchorMode, classify_task, detect_full_power_intent};
 use crate::config::CoreConfig;
 use crate::error::CoreError;
 use crate::event::{MessageView, SessionEventKind};
 use crate::fsm::{SessionAnchorState, fold_event};
-use crate::persona::{PromptPlan, SectionView, plan_prompt};
+use crate::persona::{PromptPlan, PromptRequest, SectionView, plan_prompt};
 
 /// Observed host facts for one agent at a decision boundary.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -31,6 +31,7 @@ pub struct Directive {
     pub suppress_contexts: Option<bool>,
     pub effective_mode: Option<AnchorMode>,
     pub fallback_reason: Option<&'static str>,
+    pub full_power: Option<bool>,
 }
 
 /// Result of feeding one live session event into [`Runtime::on_event`].
@@ -47,6 +48,7 @@ struct LiveSession {
     promoted: bool,
     restricted: bool,
     suppressed: bool,
+    full_power: bool,
 }
 
 /// Validated, self-contained anchoring runtime for one Cordis plugin Fiber.
@@ -106,17 +108,27 @@ impl Runtime {
             return Directive::default();
         };
 
+        let intent_fp = if self.config.full_power_auto_detect {
+            claimed
+                .filter(|m| m.source_kind.as_deref() == Some("user"))
+                .and_then(|m| detect_full_power_intent(&m.text))
+        } else {
+            None
+        };
+        let full_power = intent_fp.unwrap_or(persisted.full_power);
+
         let decision = resolve_bootstrap_catalog(&CatalogRequest {
             mode: base_mode,
-            promoted: persisted.promoted,
+            promoted: persisted.promoted || full_power,
             visible_tools: &facts.visible_tools,
             inherited_tools: &facts.inherited_tools,
             plan_active: facts.plan_active,
         });
 
         let restricted = decision.restrict_allow.is_some();
-        let suppressed =
-            self.config.suppress_optional_contexts && (persisted.promoted || restricted);
+        let suppressed = !full_power
+            && self.config.suppress_optional_contexts
+            && (persisted.promoted || restricted);
 
         self.sessions.insert(
             session_id.to_owned(),
@@ -125,6 +137,7 @@ impl Runtime {
                 promoted: persisted.promoted,
                 restricted,
                 suppressed,
+                full_power,
             },
         );
 
@@ -134,6 +147,7 @@ impl Runtime {
             suppress_contexts: if suppressed { Some(true) } else { None },
             effective_mode: Some(decision.effective_mode),
             fallback_reason: decision.fallback_reason,
+            full_power: full_power.then_some(true),
         }
     }
 
@@ -142,6 +156,19 @@ impl Runtime {
         let Some(session) = self.sessions.get_mut(session_id) else {
             return EventOutcome::default();
         };
+
+        if let SessionEventKind::UserMessage(msg) = event
+            && self.config.full_power_auto_detect
+            && msg.source_kind.as_deref() == Some("user")
+            && let Some(next_fp) = detect_full_power_intent(&msg.text)
+            && next_fp != session.full_power
+        {
+            return EventOutcome {
+                directive: self.set_full_power(session_id, next_fp),
+                needs_facts: false,
+            };
+        }
+
         if session.promoted {
             return EventOutcome::default();
         }
@@ -155,6 +182,7 @@ impl Runtime {
         let current = SessionAnchorState {
             mode: Some(session.base_mode),
             promoted: session.promoted,
+            full_power: session.full_power,
         };
         let Some(next) = fold_event(current, event, &self.config) else {
             return EventOutcome::default();
@@ -164,7 +192,9 @@ impl Runtime {
             session.promoted = true;
             let was_restricted = session.restricted;
             session.restricted = false;
-            let suppress_contexts = if self.config.suppress_optional_contexts && !session.suppressed
+            let suppress_contexts = if !session.full_power
+                && self.config.suppress_optional_contexts
+                && !session.suppressed
             {
                 session.suppressed = true;
                 Some(true)
@@ -178,12 +208,50 @@ impl Runtime {
                     suppress_contexts,
                     effective_mode: Some(session.base_mode),
                     fallback_reason: None,
+                    full_power: None,
                 },
                 needs_facts: false,
             };
         }
 
         EventOutcome::default()
+    }
+
+    /// Return whether `session_id` currently runs in Full-Power mode.
+    pub fn is_full_power(&self, session_id: &str) -> bool {
+        self.sessions
+            .get(session_id)
+            .map(|s| s.full_power)
+            .unwrap_or(false)
+    }
+
+    /// Toggle Full-Power mode explicitly for a tracked session (used by slash commands or intent switches).
+    pub fn set_full_power(&mut self, session_id: &str, enabled: bool) -> Directive {
+        let Some(session) = self.sessions.get_mut(session_id) else {
+            return Directive::default();
+        };
+        if session.full_power == enabled {
+            return Directive::default();
+        }
+        session.full_power = enabled;
+        let was_restricted = enabled && session.restricted;
+        if was_restricted {
+            session.restricted = false;
+        }
+        let suppress_contexts = if enabled && session.suppressed {
+            session.suppressed = false;
+            Some(false)
+        } else {
+            None
+        };
+        Directive {
+            release_restriction: was_restricted,
+            restrict_allow: None,
+            suppress_contexts,
+            effective_mode: Some(session.base_mode),
+            fallback_reason: None,
+            full_power: Some(enabled),
+        }
     }
 
     /// Re-evaluate Turn-1 catalog restriction after `plan/mode` changed.
@@ -198,7 +266,7 @@ impl Runtime {
         let was_restricted = session.restricted;
         let decision = resolve_bootstrap_catalog(&CatalogRequest {
             mode: session.base_mode,
-            promoted: false,
+            promoted: session.full_power,
             visible_tools: &facts.visible_tools,
             inherited_tools: &facts.inherited_tools,
             plan_active: facts.plan_active,
@@ -226,6 +294,7 @@ impl Runtime {
             suppress_contexts,
             effective_mode: Some(decision.effective_mode),
             fallback_reason: decision.fallback_reason,
+            full_power: None,
         }
     }
 
@@ -260,6 +329,7 @@ impl Runtime {
             },
             effective_mode: None,
             fallback_reason: None,
+            full_power: None,
         }
     }
 
@@ -280,15 +350,16 @@ impl Runtime {
         } else {
             session.base_mode
         };
-        plan_prompt(
-            active_mode,
-            session.promoted,
-            session.restricted,
+        plan_prompt(&PromptRequest {
+            mode: active_mode,
+            promoted: session.promoted,
+            restricted: session.restricted,
+            full_power: session.full_power,
             model_id,
             sections,
-            self.config.preserve_guardrail_sections,
-            &self.config.preserved_section_orders,
-        )
+            preserve_guardrails: self.config.preserve_guardrail_sections,
+            preserved_orders: &self.config.preserved_section_orders,
+        })
     }
 
     /// Clear all tracked sessions on plugin unload.
