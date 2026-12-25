@@ -8,6 +8,7 @@
   "promoteOnTurnEnd": true,
   "preserveGuardrailSections": true,
   "suppressOptionalContexts": true,
+  "fullPowerAutoDetect": true,
   "maxClassifyBytes": 32768,
   "preservedSectionOrders": [500, 600, 800, 9900]
 }
@@ -19,5 +20,6 @@
 | `promoteOnTurnEnd` | `boolean` | 必填 | Schemastery `Config.promoteOnTurnEnd` |
 | `preserveGuardrailSections` | `boolean` | 必填 | Schemastery `Config.preserveGuardrailSections` |
 | `suppressOptionalContexts` | `boolean` | 必填 | Schemastery `Config.clearOptionalContexts` |
+| `fullPowerAutoDetect` | `boolean` | 必填 | Schemastery `Config.fullPowerAutoDetect` |
 | `maxClassifyBytes` | `number` | 整数，`256..=1048576` | Schemastery `Config.maxClassifyBytes` |
 | `preservedSectionOrders` | `number[]` | 有限浮点数数组 | `ctx.systemPrompt.getSectionOrder(...)` |

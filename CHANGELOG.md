@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.0 (2026-12-25)
+
+### Added
+- **Full-Power Mode ("满血模式")**: Added `detect_full_power_intent` (with negation & disable guards), `Config.fullPowerAutoDetect`, dedicated `PERSONA_FULL_POWER` (inspired by `dsh-minimal-turbo` wish mode with Turn-1 grounding), automatic lifting of Turn-1 tool restrictions, full runtime context retention, `isFullPower`/`setFullPower` N-API methods (ABI v5), and live cross-plugin sync via `Symbol.for('dsh.harness.fullPowerSessions')`.
+
+### Improved
+- **Turn-1 Grounding, Native Tool Discipline & Subagent Prompt Contract**: Hardened `PERSONA_REACT`, `PERSONA_SPEC`, and `ANCHORED_WORKFLOW_POLICY` to emit early native reads/searches (`read`/`glob`/`grep`/`stride_*`) instead of long ungrounded reasoning stalls or shell `cat`/`rg` calls, enforce explicit `provider`+`model` whenever `reasoning_effort` is passed to `subagent`, and standardize bounded `[Objective] / [Scoped Files/Context] / [Allowed Tools & Constraints] / [Expected Output]` subagent delegation.
+- **Rust `1.100.1` & CI Hygiene**: Upgraded workspace MSRV and CI pipelines to Rust `1.100.1` and migrated GitHub mirror push credentials to `GIT_CONFIG_GLOBAL` (`chmod 600`) HTTP `extraHeader`.
+
 ## 0.2.0
 
 ### Breaking Changes

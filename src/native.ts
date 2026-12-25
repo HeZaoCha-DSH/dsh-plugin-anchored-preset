@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url'
 const PACKAGE_ROOT = fileURLToPath(new URL('../', import.meta.url))
 
 /** Native ABI version expected by this TypeScript shell. */
-export const EXPECTED_ABI_VERSION = 4
+export const EXPECTED_ABI_VERSION = 5
 
 /** Canonical task anchor modes produced by the Rust classifier. */
 export const ANCHOR_MODES = [
@@ -29,6 +29,7 @@ export type AnchorMode = (typeof ANCHOR_MODES)[number]
 export interface ProjectionState {
   readonly mode: AnchorMode | null
   readonly promoted: boolean
+  readonly fullPower?: boolean | undefined
 }
 
 export interface HostFacts {
@@ -43,6 +44,7 @@ export interface Directive {
   readonly suppressContexts?: boolean | null
   readonly effectiveMode?: AnchorMode | null
   readonly fallbackReason?: string | null
+  readonly fullPower?: boolean | null
 }
 
 export interface EventOutcome {
@@ -88,6 +90,8 @@ export interface AnchoredRuntimeBinding {
     planActive: boolean,
     sections: readonly SectionInput[],
   ): PromptPlan | null
+  isFullPower?(sessionId: string): boolean
+  setFullPower?(sessionId: string, enabled: boolean): Directive
   dispose(): void
 }
 

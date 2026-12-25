@@ -504,6 +504,79 @@ pub fn classify_task(text: &str, max_bytes: usize) -> AnchorMode {
     classify_detailed(text, max_bytes).mode
 }
 
+/// Detect explicit user intent to enable or disable Full-Power ("满血模式").
+///
+/// Negated mentions (e.g. "不要满血") return `None` to avoid false triggers;
+/// explicit exit phrases return `Some(false)`; explicit unlimited/max-quality
+/// phrases return `Some(true)`.
+pub fn detect_full_power_intent(text: &str) -> Option<bool> {
+    let trimmed = truncate_utf8_prefix(text.trim(), 4096);
+    if trimmed.is_empty() {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+
+    const NEGATION_GUARDS: &[&str] = &[
+        "不要满血",
+        "不用满血",
+        "无需满血",
+        "别用满血",
+        "别开满血",
+        "非满血",
+        "not full power",
+        "not full-power",
+        "without full power",
+        "avoid full power",
+    ];
+    if NEGATION_GUARDS.iter().any(|p| lower.contains(p)) {
+        return None;
+    }
+
+    const DISABLE_CUES: &[&str] = &[
+        "退出满血",
+        "关闭满血",
+        "取消满血",
+        "停止满血",
+        "回到标准模式",
+        "切换标准模式",
+        "省token模式",
+        "省 token 模式",
+        "disable full power",
+        "exit full power",
+        "normal mode",
+    ];
+    if DISABLE_CUES.iter().any(|p| lower.contains(p)) {
+        return Some(false);
+    }
+
+    const ENABLE_CUES: &[&str] = &[
+        "满血模式",
+        "开启满血",
+        "满血运行",
+        "进入满血",
+        "切到满血",
+        "无限token",
+        "无限 token",
+        "不计token",
+        "不计 token",
+        "不计成本",
+        "不省token",
+        "不省 token",
+        "许愿模式",
+        "极致质量",
+        "full power",
+        "full-power",
+        "unlimited token",
+        "max quality mode",
+        "满血",
+    ];
+    if ENABLE_CUES.iter().any(|p| lower.contains(p)) {
+        return Some(true);
+    }
+
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::{AnchorMode, classify_task, truncate_utf8_prefix};

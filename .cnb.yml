@@ -2,17 +2,17 @@
 # 自动发布至 CNB 公开 npm 制品库（CNB_TOKEN）与全球 npmjs.org（导入 Harness-Agent/secrets/npm.yml 中的 NPM_TOKEN）
 
 .setup-toolchain: &setup-toolchain
-  name: setup clang/lld, rust 1.100.0, cargo-xwin and pnpm 11.28.5
+  name: setup clang/lld, rust 1.100.1, cargo-xwin and pnpm 11.28.5
   script: |
     set -eu
     apt-get update
     apt-get install -y --no-install-recommends clang lld llvm ca-certificates curl
     export PATH="$HOME/.cargo/bin:$PATH"
     if ! command -v cargo >/dev/null 2>&1; then
-      curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain 1.100.0 --profile minimal --component rustfmt,clippy
+      curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain 1.100.1 --profile minimal --component rustfmt,clippy
     else
-      rustup toolchain install 1.100.0 --profile minimal --component rustfmt,clippy
-      rustup default 1.100.0
+      rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
+      rustup default 1.100.1
     fi
     rustup target add x86_64-pc-windows-msvc
     if ! command -v cargo-xwin >/dev/null 2>&1; then
@@ -164,8 +164,14 @@ $:
               echo "GITHUB_TOKEN not set in secrets/npm.yml — skipping automatic GitHub mirror sync."
               exit 0
             fi
-            GH_URL="https://x-access-token:${GITHUB_TOKEN}@github.com/HeZaoCha-DSH/dsh-plugin-anchored-preset.git"
-            git push "$GH_URL" "HEAD:refs/heads/main" "refs/tags/${CNB_BRANCH}" --force-with-lease || git push "$GH_URL" "refs/tags/${CNB_BRANCH}"
+            TMP_GIT_CFG="$(mktemp)"
+            trap 'rm -f "$TMP_GIT_CFG"' EXIT
+            chmod 600 "$TMP_GIT_CFG"
+            AUTH_B64="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\r\n')"
+            printf '[http "https://github.com/"]\n\textraHeader = Authorization: Basic %s\n' "$AUTH_B64" > "$TMP_GIT_CFG"
+            GH_URL="https://github.com/HeZaoCha-DSH/dsh-plugin-anchored-preset.git"
+            GIT_CONFIG_GLOBAL="$TMP_GIT_CFG" GIT_TERMINAL_PROMPT=0 git push "$GH_URL" "HEAD:refs/heads/main" --force-with-lease || GIT_CONFIG_GLOBAL="$TMP_GIT_CFG" GIT_TERMINAL_PROMPT=0 git push "$GH_URL" "HEAD:refs/heads/main"
+            GIT_CONFIG_GLOBAL="$TMP_GIT_CFG" GIT_TERMINAL_PROMPT=0 git push "$GH_URL" "refs/tags/${CNB_BRANCH}"
             echo "Synced ${CNB_BRANCH} to https://github.com/HeZaoCha-DSH/dsh-plugin-anchored-preset"
 
   api_trigger_publish: *release-pipelines

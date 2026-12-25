@@ -9,13 +9,18 @@ use crate::classifier::AnchorMode;
 /// Canonical section name emitted by `dsh-anchored-preset`.
 pub const ANCHORED_PERSONA_SECTION: &str = "anchored-persona";
 
-const PERSONA_SPEC: &str = "You are a helpful software engineer assistant.";
+const PERSONA_SPEC: &str = "You are a helpful software engineer assistant.\n\
+Ground Turn-1 investigation immediately with native file/search tools (`read`, `glob`, `grep`, `stride_context_pack`, `stride_outline`) instead of long ungrounded speculation or spawning shell commands to read files.";
 
 const PERSONA_REACT: &str = "You are a hands-on software engineer who delivers working output fast.\n\
-Execute small single-file edits directly; when 2+ independent investigations, modules, or verification tracks exist (or team mode is active), decompose and delegate bounded parallel tasks via subagent or team_task_create instead of doing everything solo in the root session. \
+Start Turn 1 by inspecting target files with native tools (`read`, `glob`, `grep`, `stride_context_pack`) before extended reasoning. Execute small single-file edits directly; when 2+ independent investigations, modules, or verification tracks exist (or team mode is active), decompose and delegate bounded parallel tasks via `subagent` or `team_task_create` instead of doing everything solo in the root session. \
 Keep the loop tight — produce, verify, fix — and do not build test \
 harnesses, scaffolding, or ceremony the user did not ask for. \
 Finish with a usable deliverable and a short summary.";
+
+const PERSONA_FULL_POWER: &str = "You are operating in FULL-POWER MODE (unlimited token budget, maximum rigor, zero shortcuts).\n\
+Ground your first step immediately: emit concrete native reads/searches (`read`, `glob`, `grep`, `stride_context_pack`, `stride_outline`) early instead of stalling in long ungrounded pre-reasoning.\n\
+Work with principal-engineer depth: trace every caller, dependency, error path, concurrency invariant, and security boundary across files; never skip verification or summarize from guesswork; delegate independent parallel multi-module tracks via bounded `subagent` / `team_task_create` scopes when beneficial; and validate end-to-end builds, types, lints, and tests before concluding.";
 
 const PERSONA_WEAK_PRO: &str = "You are a helpful software engineer assistant.\n\
 Before acting, decide the task type (build or fix) and adopt the matching \
@@ -57,6 +62,19 @@ pub struct SectionView {
     pub retire: Option<bool>,
 }
 
+/// Borrowed input to [`plan_prompt`].
+#[derive(Debug, Clone, Copy)]
+pub struct PromptRequest<'a> {
+    pub mode: AnchorMode,
+    pub promoted: bool,
+    pub restricted: bool,
+    pub full_power: bool,
+    pub model_id: Option<&'a str>,
+    pub sections: &'a [SectionView],
+    pub preserve_guardrails: bool,
+    pub preserved_orders: &'a [f64],
+}
+
 /// Prompt transformation plan returned to the TypeScript shell.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PromptPlan {
@@ -64,8 +82,11 @@ pub struct PromptPlan {
     pub keep: Vec<u32>,
 }
 
-/// Select the persona text for `mode` and `model_id`.
-pub fn persona_for(mode: AnchorMode, model_id: Option<&str>) -> &'static str {
+/// Select the persona text for `mode`, `full_power`, and `model_id`.
+pub fn persona_for(mode: AnchorMode, full_power: bool, model_id: Option<&str>) -> &'static str {
+    if full_power {
+        return PERSONA_FULL_POWER;
+    }
     let is_flash = model_id
         .map(|id| id.to_ascii_lowercase().contains("flash"))
         .unwrap_or(false);
@@ -123,31 +144,24 @@ fn is_guardrail_section(section: &SectionView, preserved_orders: &[f64]) -> bool
 ///
 /// Returns `None` when the caller should leave the upstream assembly untouched
 /// (Turn-1 fail-open, or an external `complete: true` section is present).
-pub fn plan_prompt(
-    mode: AnchorMode,
-    promoted: bool,
-    restricted: bool,
-    model_id: Option<&str>,
-    sections: &[SectionView],
-    preserve_guardrails: bool,
-    preserved_orders: &[f64],
-) -> Option<PromptPlan> {
-    if !promoted && !restricted {
+pub fn plan_prompt(req: &PromptRequest<'_>) -> Option<PromptPlan> {
+    if !req.promoted && !req.restricted && !req.full_power {
         return None;
     }
 
-    if sections
+    if req
+        .sections
         .iter()
         .any(|s| s.complete == Some(true) && !is_replaceable_persona_section(&s.name))
     {
         return None;
     }
 
-    let persona_text = persona_for(mode, model_id);
+    let persona_text = persona_for(req.mode, req.full_power, req.model_id);
     let mut keep = Vec::new();
 
-    if promoted {
-        for (idx, section) in sections.iter().enumerate() {
+    if req.promoted || req.full_power {
+        for (idx, section) in req.sections.iter().enumerate() {
             if !is_replaceable_persona_section(&section.name)
                 && let Ok(index) = u32::try_from(idx)
             {
@@ -157,10 +171,10 @@ pub fn plan_prompt(
         return Some(PromptPlan { persona_text, keep });
     }
 
-    if preserve_guardrails {
-        for (idx, section) in sections.iter().enumerate() {
+    if req.preserve_guardrails {
+        for (idx, section) in req.sections.iter().enumerate() {
             if !is_replaceable_persona_section(&section.name)
-                && is_guardrail_section(section, preserved_orders)
+                && is_guardrail_section(section, req.preserved_orders)
                 && section.has_text
                 && let Ok(index) = u32::try_from(idx)
             {
@@ -174,7 +188,7 @@ pub fn plan_prompt(
 
 #[cfg(test)]
 mod tests {
-    use super::{SectionView, persona_for, plan_prompt};
+    use super::{PromptRequest, SectionView, persona_for, plan_prompt};
     use crate::classifier::AnchorMode;
 
     fn sample_section(name: &str, order: f64, text: &str) -> SectionView {
@@ -198,15 +212,16 @@ mod tests {
             sample_section("tool:glob", 1400.0, "Use glob for files."),
             sample_section("output:schema", 9900.0, "Return JSON."),
         ];
-        let plan = plan_prompt(
-            AnchorMode::PlanMode,
-            false,
-            true,
-            Some("deepseek-v3.2"),
-            &sections,
-            true,
-            &[500.0, 600.0, 800.0, 9900.0],
-        )
+        let plan = plan_prompt(&PromptRequest {
+            mode: AnchorMode::PlanMode,
+            promoted: false,
+            restricted: true,
+            full_power: false,
+            model_id: Some("deepseek-v3.2"),
+            sections: &sections,
+            preserve_guardrails: true,
+            preserved_orders: &[500.0, 600.0, 800.0, 9900.0],
+        })
         .unwrap();
         assert_eq!(plan.keep, vec![1, 2, 3, 5]);
     }
@@ -219,15 +234,16 @@ mod tests {
             sample_section("tool:pwsh", 1010.0, "PowerShell guidance"),
             sample_section("deployment:persona-suffix", 10200.0, ""),
         ];
-        let plan = plan_prompt(
-            AnchorMode::SpecFix,
-            true,
-            false,
-            Some("deepseek-v3.2"),
-            &sections,
-            true,
-            &[],
-        )
+        let plan = plan_prompt(&PromptRequest {
+            mode: AnchorMode::SpecFix,
+            promoted: true,
+            restricted: false,
+            full_power: false,
+            model_id: Some("deepseek-v3.2"),
+            sections: &sections,
+            preserve_guardrails: true,
+            preserved_orders: &[],
+        })
         .unwrap();
         assert_eq!(plan.keep, vec![0, 2]);
     }
@@ -241,15 +257,51 @@ mod tests {
             complete,
         ];
         assert!(
-            plan_prompt(AnchorMode::SpecFix, true, false, None, &sections, true, &[],).is_none()
+            plan_prompt(&PromptRequest {
+                mode: AnchorMode::SpecFix,
+                promoted: true,
+                restricted: false,
+                full_power: false,
+                model_id: None,
+                sections: &sections,
+                preserve_guardrails: true,
+                preserved_orders: &[],
+            })
+            .is_none()
         );
     }
 
     #[test]
-    fn selects_flash_vs_pro_weak_persona() {
-        let flash = persona_for(AnchorMode::GeneralWeak, Some("deepseek-v4.1-flash-1017"));
-        let pro = persona_for(AnchorMode::GeneralWeak, Some("deepseek-v3.2"));
+    fn selects_flash_vs_pro_weak_persona_and_full_power_override() {
+        let flash = persona_for(
+            AnchorMode::GeneralWeak,
+            false,
+            Some("deepseek-v4.1-flash-1017"),
+        );
+        let pro = persona_for(AnchorMode::GeneralWeak, false, Some("deepseek-v3.2"));
         assert!(flash.contains("Do not run environment checks"));
         assert!(!pro.contains("Do not run environment checks"));
+
+        let fp_persona = persona_for(AnchorMode::SpecFix, true, Some("deepseek-v3.2"));
+        assert!(fp_persona.contains("FULL-POWER MODE"));
+
+        let sections = vec![
+            sample_section("deployment:persona-prefix", 0.0, "Default"),
+            sample_section("tool:pwsh", 1010.0, "PowerShell guidance"),
+            sample_section("output:schema", 9900.0, "Schema"),
+        ];
+        let fp_plan = plan_prompt(&PromptRequest {
+            mode: AnchorMode::SpecFix,
+            promoted: false,
+            restricted: false,
+            full_power: true,
+            model_id: Some("deepseek-v3.2"),
+            sections: &sections,
+            preserve_guardrails: true,
+            preserved_orders: &[9900.0],
+        })
+        .unwrap();
+        assert!(fp_plan.persona_text.contains("FULL-POWER MODE"));
+        assert_eq!(fp_plan.keep, vec![1, 2]);
     }
 }

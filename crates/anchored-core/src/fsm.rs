@@ -5,9 +5,13 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::classifier::{AnchorMode, classify_task};
+use crate::classifier::{AnchorMode, classify_task, detect_full_power_intent};
 use crate::config::CoreConfig;
 use crate::event::SessionEventKind;
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
 
 /// Durable projection state stored per session (`agentOfficeAnchoredBootstrap`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -16,12 +20,14 @@ pub struct SessionAnchorState {
     pub mode: Option<AnchorMode>,
     #[serde(default)]
     pub promoted: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub full_power: bool,
 }
 
 /// Fold one normalized session event into [`SessionAnchorState`].
 ///
 /// Returns `None` if the event produces no state transition, or `Some(next)`
-/// when `mode` or `promoted` changed.
+/// when `mode`, `promoted`, or `full_power` changed.
 pub fn fold_event(
     state: SessionAnchorState,
     event: &SessionEventKind,
@@ -29,9 +35,6 @@ pub fn fold_event(
 ) -> Option<SessionAnchorState> {
     match event {
         SessionEventKind::UserMessage(msg) => {
-            if state.mode.is_some() {
-                return None;
-            }
             if msg.source_kind.as_deref() != Some("user") {
                 return None;
             }
@@ -39,11 +42,29 @@ pub fn fold_event(
             if trimmed.is_empty() {
                 return None;
             }
-            let mode = classify_task(trimmed, config.max_classify_bytes);
-            Some(SessionAnchorState {
-                mode: Some(mode),
-                promoted: state.promoted,
-            })
+            let intent = if config.full_power_auto_detect {
+                detect_full_power_intent(trimmed)
+            } else {
+                None
+            };
+            if state.mode.is_none() {
+                let mode = classify_task(trimmed, config.max_classify_bytes);
+                return Some(SessionAnchorState {
+                    mode: Some(mode),
+                    promoted: state.promoted,
+                    full_power: intent.unwrap_or(state.full_power),
+                });
+            }
+            if let Some(next_fp) = intent
+                && next_fp != state.full_power
+            {
+                return Some(SessionAnchorState {
+                    mode: state.mode,
+                    promoted: state.promoted,
+                    full_power: next_fp,
+                });
+            }
+            None
         }
         SessionEventKind::ToolCall
         | SessionEventKind::PtcDispatchStart
@@ -54,6 +75,7 @@ pub fn fold_event(
                 Some(SessionAnchorState {
                     mode: state.mode,
                     promoted: true,
+                    full_power: state.full_power,
                 })
             }
         }
@@ -64,6 +86,7 @@ pub fn fold_event(
                 Some(SessionAnchorState {
                     mode: state.mode,
                     promoted: true,
+                    full_power: state.full_power,
                 })
             }
         }

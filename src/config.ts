@@ -18,6 +18,8 @@ export interface Config {
   preserveGuardrailSections: boolean
   /** Suppress optional dynamic runtime contexts via `suppressRuntimeContext()` once anchored. */
   clearOptionalContexts: boolean
+  /** Automatically detect Full-Power ("满血模式") prompts on user messages. */
+  fullPowerAutoDetect: boolean
   /** Maximum UTF-8 bytes inspected from the first user prompt during classification. */
   maxClassifyBytes: number
   /** Skip subagent child sessions (`header.origin === 'subagent'`). */
@@ -38,6 +40,9 @@ export const Config: Schema<Config> = Schema.object({
   clearOptionalContexts: Schema.boolean()
     .default(true)
     .description('Suppress optional dynamic runtime contexts once anchored while keeping required contexts.'),
+  fullPowerAutoDetect: Schema.boolean()
+    .default(true)
+    .description('Automatically activate Full-Power mode when prompts explicitly request unlimited tokens or maximum quality.'),
   maxClassifyBytes: Schema.natural()
     .min(MIN_MAX_CLASSIFY_BYTES)
     .max(MAX_MAX_CLASSIFY_BYTES)
@@ -60,6 +65,7 @@ export interface CoreConfigJson {
   readonly promoteOnTurnEnd: boolean
   readonly preserveGuardrailSections: boolean
   readonly suppressOptionalContexts: boolean
+  readonly fullPowerAutoDetect: boolean
   readonly maxClassifyBytes: number
   readonly preservedSectionOrders: readonly number[]
 }
@@ -71,6 +77,7 @@ export function toCoreConfig(config: Config, preservedSectionOrders: readonly nu
     promoteOnTurnEnd: config.promoteOnTurnEnd,
     preserveGuardrailSections: config.preserveGuardrailSections,
     suppressOptionalContexts: config.clearOptionalContexts,
+    fullPowerAutoDetect: config.fullPowerAutoDetect,
     maxClassifyBytes: config.maxClassifyBytes,
     preservedSectionOrders: [...preservedSectionOrders],
   }
