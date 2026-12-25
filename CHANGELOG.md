@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.1 (2026-12-25)
+
+### Fixed
+- **Bounded Session Tracking (FIFO Cap `512`)**: Added `MAX_TRACKED_SESSIONS = 512` and `session_order: VecDeque<String>` eviction in `crates/anchored-core/src/runtime.rs`, keeping `sessions` and `session_order` strictly consistent across long-running hosts.
+- **Full-Power Exit Contract & Context Re-Suppression**: `Runtime::set_full_power(session_id, false)` now restores `suppress_contexts: Some(true)` for promoted/restricted sessions; `src/plugin.ts` tracks externally applied Full-Power states (`command`/`config`) in `externalFullPowerApplied` and cleanly exits back to base `AnchorMode` persona when revoked or removed (`/token-guard turbo auto`).
+- **Complete `session/disposed` Cleanup**: Listens to `session/disposed` alongside `agent/disposed` and `agent.ctx.effect` to release Turn-1 tool restrictions, suppressions, and shared map state even when `agent/disposed` is omitted.
+
 ## 0.5.0 (2026-12-25)
 
 ### Added
