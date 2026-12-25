@@ -362,4 +362,234 @@ describe('anchored-preset TS shell', () => {
       delete (globalThis as Record<symbol, unknown>)[fpSymbol]
     }
   })
+
+  it('command(true) -> config(false) fallback exits FULL-POWER MODE, restores standard persona, and re-suppresses runtime contexts', async () => {
+    const fpSymbol = Symbol.for('dsh.harness.fullPowerSessions')
+    delete (globalThis as Record<symbol, unknown>)[fpSymbol]
+    const host = createMockHost()
+    try {
+      await apply(host.ctx, Config())
+      const agent = host.createAgent('s-fp-config-fallback')
+      host.claimMessage(agent, '修复登录接口的 500 报错')
+      expect(host.activeRestrictions.get('s-fp-config-fallback')).toEqual(['pwsh', 'read', 'edit'])
+      expect(host.activeSuppressions.get('s-fp-config-fallback')).toBe(1)
+
+      // TurnEnd promotes the Turn-1 session: restriction lifted, suppression stays active.
+      host.emitSessionEvent(agent.session, { type: 'turn/end' } as unknown as SessionEvent)
+      expect(host.activeRestrictions.has('s-fp-config-fallback')).toBe(false)
+      expect(host.activeSuppressions.get('s-fp-config-fallback')).toBe(1)
+
+      const fpMap = (globalThis as Record<symbol, unknown>)[fpSymbol] as Map<
+        string,
+        { enabled: boolean; source: string; updatedAt: number }
+      >
+      fpMap.set('s-fp-config-fallback', { enabled: true, source: 'command', updatedAt: Date.now() })
+      const fullPowerPrompt = await host.assemblePrompt(agent, {
+        sections: [
+          makeSection('deployment:persona-prefix', 0, 'Default'),
+          makeSection('tool:pwsh', 1010, 'PowerShell guidance'),
+        ],
+        contexts: [],
+        variables: {},
+      })
+      expect(fullPowerPrompt.sections[0]?.text).toContain('FULL-POWER MODE')
+      expect(host.activeSuppressions.has('s-fp-config-fallback')).toBe(false)
+
+      // Token governor's config fallback explicitly disables Full-Power: the very next
+      // assembly must leave FULL-POWER MODE, restore the base AnchorMode persona, and
+      // re-suppress optional runtime contexts.
+      fpMap.set('s-fp-config-fallback', { enabled: false, source: 'config', updatedAt: Date.now() })
+      const restoredPrompt = await host.assemblePrompt(agent, {
+        sections: [
+          makeSection('deployment:persona-prefix', 0, 'Default'),
+          makeSection('tool:pwsh', 1010, 'PowerShell guidance'),
+        ],
+        contexts: [],
+        variables: {},
+      })
+      expect(restoredPrompt.sections[0]?.name).toBe('anchored-persona')
+      expect(restoredPrompt.sections[0]?.text).not.toContain('FULL-POWER MODE')
+      expect(restoredPrompt.sections[0]?.text).toContain('helpful software engineer assistant')
+      expect(host.activeSuppressions.get('s-fp-config-fallback')).toBe(1)
+      host.disposePlugin()
+    } finally {
+      delete (globalThis as Record<symbol, unknown>)[fpSymbol]
+    }
+  })
+
+  it('command(true) -> shared entry delete fallback exits FULL-POWER MODE, restores standard persona, and re-suppresses runtime contexts', async () => {
+    const fpSymbol = Symbol.for('dsh.harness.fullPowerSessions')
+    delete (globalThis as Record<symbol, unknown>)[fpSymbol]
+    const host = createMockHost()
+    try {
+      await apply(host.ctx, Config())
+      const agent = host.createAgent('s-fp-delete-fallback')
+      host.claimMessage(agent, '修复登录接口的 500 报错')
+      host.emitSessionEvent(agent.session, { type: 'turn/end' } as unknown as SessionEvent)
+      expect(host.activeRestrictions.has('s-fp-delete-fallback')).toBe(false)
+      expect(host.activeSuppressions.get('s-fp-delete-fallback')).toBe(1)
+
+      const fpMap = (globalThis as Record<symbol, unknown>)[fpSymbol] as Map<
+        string,
+        { enabled: boolean; source: string; updatedAt: number }
+      >
+      fpMap.set('s-fp-delete-fallback', { enabled: true, source: 'command', updatedAt: Date.now() })
+      const fullPowerPrompt = await host.assemblePrompt(agent, {
+        sections: [
+          makeSection('deployment:persona-prefix', 0, 'Default'),
+          makeSection('tool:pwsh', 1010, 'PowerShell guidance'),
+        ],
+        contexts: [],
+        variables: {},
+      })
+      expect(fullPowerPrompt.sections[0]?.text).toContain('FULL-POWER MODE')
+      expect(host.activeSuppressions.has('s-fp-delete-fallback')).toBe(false)
+
+      // Legacy `/token-guard turbo auto` deletes the shared entry rather than writing
+      // `{ enabled: false, source: 'config' }`.
+      fpMap.delete('s-fp-delete-fallback')
+      const restoredPrompt = await host.assemblePrompt(agent, {
+        sections: [
+          makeSection('deployment:persona-prefix', 0, 'Default'),
+          makeSection('tool:pwsh', 1010, 'PowerShell guidance'),
+        ],
+        contexts: [],
+        variables: {},
+      })
+      expect(restoredPrompt.sections[0]?.name).toBe('anchored-persona')
+      expect(restoredPrompt.sections[0]?.text).not.toContain('FULL-POWER MODE')
+      expect(restoredPrompt.sections[0]?.text).toContain('helpful software engineer assistant')
+      expect(host.activeSuppressions.get('s-fp-delete-fallback')).toBe(1)
+
+      // Subsequent assemblies stay in standard mode without stacking extra suppressions.
+      const stablePrompt = await host.assemblePrompt(agent, {
+        sections: [makeSection('deployment:persona-prefix', 0, 'Default')],
+        contexts: [],
+        variables: {},
+      })
+      expect(stablePrompt.sections[0]?.text).not.toContain('FULL-POWER MODE')
+      expect(host.activeSuppressions.get('s-fp-delete-fallback')).toBe(1)
+      host.disposePlugin()
+    } finally {
+      delete (globalThis as Record<symbol, unknown>)[fpSymbol]
+    }
+  })
+
+  it('applies and tracks an initial command/config Full-Power entry at prepare time so a later delete still exits FULL-POWER MODE', async () => {
+    const fpSymbol = Symbol.for('dsh.harness.fullPowerSessions')
+    delete (globalThis as Record<symbol, unknown>)[fpSymbol]
+    const fpMap = new Map<string, { enabled: boolean; source: string; updatedAt: number }>()
+    ;(globalThis as Record<symbol, unknown>)[fpSymbol] = fpMap
+    const host = createMockHost()
+    try {
+      fpMap.set('s-fp-prepared', { enabled: true, source: 'config', updatedAt: Date.now() })
+      await apply(host.ctx, Config())
+
+      const agent = host.createAgent('s-fp-prepared')
+      host.claimMessage(agent, '修复登录接口的 500 报错')
+      // An external command/config entry present during prepare overrides Turn-1 anchoring.
+      expect(host.activeRestrictions.has('s-fp-prepared')).toBe(false)
+      expect(host.activeSuppressions.has('s-fp-prepared')).toBe(false)
+
+      host.emitSessionEvent(agent.session, { type: 'turn/end' } as unknown as SessionEvent)
+      const fullPowerPrompt = await host.assemblePrompt(agent, {
+        sections: [
+          makeSection('deployment:persona-prefix', 0, 'Default'),
+          makeSection('tool:pwsh', 1010, 'PowerShell guidance'),
+        ],
+        contexts: [],
+        variables: {},
+      })
+      expect(fullPowerPrompt.sections[0]?.text).toContain('FULL-POWER MODE')
+
+      fpMap.delete('s-fp-prepared')
+      const restoredPrompt = await host.assemblePrompt(agent, {
+        sections: [
+          makeSection('deployment:persona-prefix', 0, 'Default'),
+          makeSection('tool:pwsh', 1010, 'PowerShell guidance'),
+        ],
+        contexts: [],
+        variables: {},
+      })
+      expect(restoredPrompt.sections[0]?.text).not.toContain('FULL-POWER MODE')
+      expect(restoredPrompt.sections[0]?.text).toContain('helpful software engineer assistant')
+      expect(host.activeSuppressions.get('s-fp-prepared')).toBe(1)
+      host.disposePlugin()
+    } finally {
+      delete (globalThis as Record<symbol, unknown>)[fpSymbol]
+    }
+  })
+
+  it('releases Turn-1 restriction and suppression on session/disposed alone without agent/disposed and tolerates unknown sessions', async () => {
+    const host = createMockHost()
+    await apply(host.ctx, Config())
+
+    const agent = host.createAgent('s-disposed-handles')
+    host.claimMessage(agent, '修复登录接口的 500 报错')
+    expect(host.activeRestrictions.get('s-disposed-handles')).toEqual(['pwsh', 'read', 'edit'])
+    expect(host.activeSuppressions.get('s-disposed-handles')).toBe(1)
+
+    // Only `session/disposed` fires; `host.disposeAgent` (agent/disposed) is never called.
+    host.disposeSession(agent.session)
+    expect(host.activeRestrictions.has('s-disposed-handles')).toBe(false)
+    expect(host.activeSuppressions.has('s-disposed-handles')).toBe(false)
+    // A later agent/disposed for the same already-cleaned session stays idempotent.
+    expect(() => host.disposeAgent(agent)).not.toThrow()
+
+    // A session with no handles entry (never prepared) must be a safe disposal no-op.
+    const neverPrepared = host.createAgent('s-disposed-no-handles')
+    expect(() => host.disposeSession(neverPrepared.session)).not.toThrow()
+    expect(() => host.disposeSession(neverPrepared.session)).not.toThrow()
+    expect(host.activeRestrictions.size).toBe(0)
+    expect(host.activeSuppressions.size).toBe(0)
+    expect(host.warnings.filter((warning) => warning.includes('session/disposed'))).toEqual([])
+    host.disposePlugin()
+  })
+
+  it('clears external Full-Power apply state on session/disposed so a later intent session is not forced back to standard mode', async () => {
+    const fpSymbol = Symbol.for('dsh.harness.fullPowerSessions')
+    delete (globalThis as Record<symbol, unknown>)[fpSymbol]
+    const fpMap = new Map<string, { enabled: boolean; source: string; updatedAt: number }>()
+    ;(globalThis as Record<symbol, unknown>)[fpSymbol] = fpMap
+    const host = createMockHost()
+    try {
+      await apply(host.ctx, Config())
+      // 1) External command applies Full-Power and records the session in the shell's external set.
+      const first = host.createAgent('s-fp-disposed')
+      host.claimMessage(first, '修复登录接口的 500 报错')
+      host.emitSessionEvent(first.session, { type: 'turn/end' } as unknown as SessionEvent)
+      fpMap.set('s-fp-disposed', { enabled: true, source: 'command', updatedAt: Date.now() })
+      const fullPowerPrompt = await host.assemblePrompt(first, {
+        sections: [makeSection('deployment:persona-prefix', 0, 'Default')],
+        contexts: [],
+        variables: {},
+      })
+      expect(fullPowerPrompt.sections[0]?.text).toContain('FULL-POWER MODE')
+
+      // 2) Remove the shared entry and dispose via session/disposed only (no agent/disposed).
+      fpMap.delete('s-fp-disposed')
+      host.disposeSession(first.session)
+      expect(host.activeRestrictions.has('s-fp-disposed')).toBe(false)
+      expect(host.activeSuppressions.has('s-fp-disposed')).toBe(false)
+
+      // 3) Reuse the same session id with a prompt-driven Full-Power intent. If cleanup left
+      //    a stale externalFullPowerApplied entry, assembling with no shared entry would
+      //    call setFullPower(false) and wrongly drop back to the standard persona.
+      const second = host.createAgent('s-fp-disposed')
+      host.claimMessage(second, '开启满血模式，不计token彻底重构认证模块')
+      expect(fpMap.get('s-fp-disposed')?.enabled).toBe(true)
+      expect(fpMap.get('s-fp-disposed')?.source).toBe('intent')
+      fpMap.delete('s-fp-disposed')
+
+      const reusedPrompt = await host.assemblePrompt(second, {
+        sections: [makeSection('deployment:persona-prefix', 0, 'Default')],
+        contexts: [],
+        variables: {},
+      })
+      expect(reusedPrompt.sections[0]?.text).toContain('FULL-POWER MODE')
+      host.disposePlugin()
+    } finally {
+      delete (globalThis as Record<symbol, unknown>)[fpSymbol]
+    }
+  })
 })
