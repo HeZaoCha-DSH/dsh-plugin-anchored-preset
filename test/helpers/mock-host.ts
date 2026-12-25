@@ -35,6 +35,7 @@ export interface MockHost {
   claimMessage(agent: Agent, text: string, sourceKind?: string): void
   emitSessionEvent(session: Session, event: SessionEvent): void
   disposeAgent(agent: Agent): void
+  disposeSession(session: Session): void
   assemblePrompt(
     agent: Agent,
     assembly: PromptPresentation,
@@ -84,6 +85,7 @@ export function createMockHost(options: MockHostOptions = {}): MockHost {
   const createdListeners: Array<(payload: { agent: Agent }) => void> = []
   const claimedListeners: Array<(payload: { agent: Agent; message: object; turn: number }) => void> = []
   const disposedListeners: Array<(payload: { agent: Agent }) => void> = []
+  const sessionDisposedListeners: Array<(session: Session) => void> = []
   const sessionEventListeners: Array<(session: Session, event: SessionEvent) => void> = []
   const assembleListeners: Array<
     (
@@ -162,6 +164,8 @@ export function createMockHost(options: MockHostOptions = {}): MockHost {
         claimedListeners.push(listener as (payload: { agent: Agent; message: object; turn: number }) => void)
       } else if (event === 'agent/disposed') {
         disposedListeners.push(listener as (payload: { agent: Agent }) => void)
+      } else if (event === 'session/disposed') {
+        sessionDisposedListeners.push(listener as (session: Session) => void)
       } else if (event === 'session/event') {
         sessionEventListeners.push(listener as (session: Session, event: SessionEvent) => void)
       } else if (event === 'system-prompt/assemble') {
@@ -287,6 +291,11 @@ export function createMockHost(options: MockHostOptions = {}): MockHost {
         listener({ agent })
       }
     },
+    disposeSession(session: Session) {
+      for (const listener of sessionDisposedListeners) {
+        listener(session)
+      }
+    },
     async assemblePrompt(
       agent: Agent,
       assembly: PromptPresentation,
@@ -314,6 +323,7 @@ export function createMockHost(options: MockHostOptions = {}): MockHost {
       createdListeners.length = 0
       claimedListeners.length = 0
       disposedListeners.length = 0
+      sessionDisposedListeners.length = 0
       sessionEventListeners.length = 0
       assembleListeners.length = 0
       registeredProjections = 0

@@ -255,21 +255,28 @@ export async function applyWithRuntime(
 
   const handles = new Map<string, SessionHandles>()
 
+  // Sessions where a `command`/`config` shared-map decision was pushed into the runtime.
+  // If that shared entry later disappears (legacy `delete`, e.g. `/token-guard turbo auto`),
+  // the runtime must be explicitly restored to standard mode instead of staying Full-Power.
+  const externalFullPowerApplied = new Set<string>()
+
   function cleanupSession(sessionId: string): void {
     const map = getSharedFullPowerMap()
     if (map.get(sessionId)?.source === 'intent') {
       map.delete(sessionId)
     }
+    externalFullPowerApplied.delete(sessionId)
     const entry = handles.get(sessionId)
-    if (entry === undefined) return
-    handles.delete(sessionId)
-    entry.restriction?.()
-    entry.restriction = undefined
-    entry.suppression?.()
-    entry.suppression = undefined
-    const disposeAgentEffect = entry.agentEffect
-    entry.agentEffect = undefined
-    disposeAgentEffect?.()
+    if (entry !== undefined) {
+      handles.delete(sessionId)
+      entry.restriction?.()
+      entry.restriction = undefined
+      entry.suppression?.()
+      entry.suppression = undefined
+      const disposeAgentEffect = entry.agentEffect
+      entry.agentEffect = undefined
+      disposeAgentEffect?.()
+    }
     try {
       rt.disposeSession(sessionId)
     } catch {
@@ -322,6 +329,11 @@ export async function applyWithRuntime(
         typeof rt.setFullPower === 'function'
       ) {
         const overrideDirective = rt.setFullPower(agent.session.id, sharedEntry.enabled)
+        if (sharedEntry.enabled) {
+          externalFullPowerApplied.add(agent.session.id)
+        } else {
+          externalFullPowerApplied.delete(agent.session.id)
+        }
         executeDirective(ctx, rt, handles, agent, overrideDirective)
       }
       const allowCount = directive.restrictAllow?.length ?? facts.visibleTools.length
@@ -374,6 +386,14 @@ export async function applyWithRuntime(
     { global: true },
   )
 
+  ctx.on(
+    'session/disposed',
+    (session: Session) => {
+      guard('session/disposed', () => cleanupSession(session.id))
+    },
+    { global: true },
+  )
+
   ctx.on('system-prompt/assemble', async (_assembly: PromptPresentation, context, next) => {
     const assembled = await next()
     const agent = context.agent
@@ -385,17 +405,29 @@ export async function applyWithRuntime(
     if (!handles.has(agent.session.id)) return assembled
 
     const sharedEntry = getSharedFullPowerMap().get(agent.session.id)
-    if (
-      (sharedEntry?.source === 'command' || sharedEntry?.source === 'config') &&
-      typeof rt.isFullPower === 'function' &&
-      typeof rt.setFullPower === 'function' &&
-      rt.isFullPower(agent.session.id) !== sharedEntry.enabled
-    ) {
-      guard('assemble/fullPowerSync', () => {
-        const overrideDirective = rt.setFullPower!(agent.session.id, sharedEntry.enabled)
+    guard('assemble/fullPowerSync', () => {
+      if (sharedEntry?.source === 'command' || sharedEntry?.source === 'config') {
+        if (typeof rt.setFullPower !== 'function') return
+        const overrideDirective = rt.setFullPower(agent.session.id, sharedEntry.enabled)
+        if (sharedEntry.enabled) {
+          externalFullPowerApplied.add(agent.session.id)
+        } else {
+          externalFullPowerApplied.delete(agent.session.id)
+        }
         executeDirective(ctx, rt, handles, agent, overrideDirective)
-      })
-    }
+        return
+      }
+      // Legacy `/token-guard turbo auto` deletes the shared entry instead of writing
+      // `{ enabled: false, source: 'config' }`; restore standard mode explicitly so the
+      // runtime never stays stuck in Full-Power (and re-suppresses runtime contexts).
+      if (sharedEntry === undefined && externalFullPowerApplied.has(agent.session.id)) {
+        if (typeof rt.setFullPower === 'function') {
+          const restoreDirective = rt.setFullPower(agent.session.id, false)
+          executeDirective(ctx, rt, handles, agent, restoreDirective)
+        }
+        externalFullPowerApplied.delete(agent.session.id)
+      }
+    })
 
     const modelId = context.modelSelection?.model ?? agent.options.model
     const sectionViews: SectionInput[] = assembled.sections.map((section) => ({

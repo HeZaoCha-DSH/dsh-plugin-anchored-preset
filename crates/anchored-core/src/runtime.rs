@@ -5,7 +5,7 @@
 //! and returns a pure [`Directive`] or [`PromptPlan`] for the TypeScript shell
 //! to execute, guaranteeing re-entrancy safety.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use crate::catalog::{CatalogRequest, resolve_bootstrap_catalog};
 use crate::classifier::{AnchorMode, classify_task, detect_full_power_intent};
@@ -51,11 +51,15 @@ struct LiveSession {
     full_power: bool,
 }
 
+/// Upper bound on tracked live sessions; the oldest session is evicted first.
+pub const MAX_TRACKED_SESSIONS: usize = 512;
+
 /// Validated, self-contained anchoring runtime for one Cordis plugin Fiber.
 #[derive(Debug, Clone)]
 pub struct Runtime {
     config: CoreConfig,
     sessions: HashMap<String, LiveSession>,
+    session_order: VecDeque<String>,
 }
 
 impl Runtime {
@@ -70,12 +74,26 @@ impl Runtime {
         Self {
             config,
             sessions: HashMap::new(),
+            session_order: VecDeque::new(),
         }
     }
 
     /// Borrow the resolved configuration.
     pub const fn config(&self) -> &CoreConfig {
         &self.config
+    }
+
+    /// Make room for a newly tracked session, evicting the oldest at capacity.
+    ///
+    /// Also drops any stale order entry for `session_id` so the tracking queue
+    /// can never hold duplicates.
+    fn evict_for_new_session(&mut self, session_id: &str) {
+        self.session_order.retain(|tracked| tracked != session_id);
+        if self.session_order.len() >= MAX_TRACKED_SESSIONS
+            && let Some(oldest) = self.session_order.pop_front()
+        {
+            self.sessions.remove(&oldest);
+        }
     }
 
     /// Prepare or attach a session on `agent/created`, `agent/inbox/claimed`, or HMR hydration.
@@ -130,6 +148,7 @@ impl Runtime {
             && self.config.suppress_optional_contexts
             && (persisted.promoted || restricted);
 
+        self.evict_for_new_session(session_id);
         self.sessions.insert(
             session_id.to_owned(),
             LiveSession {
@@ -140,6 +159,7 @@ impl Runtime {
                 full_power,
             },
         );
+        self.session_order.push_back(session_id.to_owned());
 
         Directive {
             release_restriction: false,
@@ -227,6 +247,7 @@ impl Runtime {
 
     /// Toggle Full-Power mode explicitly for a tracked session (used by slash commands or intent switches).
     pub fn set_full_power(&mut self, session_id: &str, enabled: bool) -> Directive {
+        let suppress_optional_contexts = self.config.suppress_optional_contexts;
         let Some(session) = self.sessions.get_mut(session_id) else {
             return Directive::default();
         };
@@ -241,6 +262,13 @@ impl Runtime {
         let suppress_contexts = if enabled && session.suppressed {
             session.suppressed = false;
             Some(false)
+        } else if !enabled
+            && suppress_optional_contexts
+            && (session.promoted || session.restricted)
+            && !session.suppressed
+        {
+            session.suppressed = true;
+            Some(true)
         } else {
             None
         };
@@ -316,6 +344,7 @@ impl Runtime {
 
     /// Remove a disposed session and return cleanup instructions.
     pub fn dispose_session(&mut self, session_id: &str) -> Directive {
+        self.session_order.retain(|tracked| tracked != session_id);
         let Some(session) = self.sessions.remove(session_id) else {
             return Directive::default();
         };
@@ -365,6 +394,7 @@ impl Runtime {
     /// Clear all tracked sessions on plugin unload.
     pub fn clear(&mut self) {
         self.sessions.clear();
+        self.session_order.clear();
     }
 }
 
@@ -551,5 +581,134 @@ mod tests {
 
             let _ = rt.dispose_session(&sid);
         }
+    }
+
+    fn assert_tracking_consistent(rt: &Runtime) {
+        assert_eq!(rt.sessions.len(), rt.session_order.len());
+        assert!(rt.sessions.len() <= super::MAX_TRACKED_SESSIONS);
+        let mut seen = std::collections::HashSet::new();
+        for id in &rt.session_order {
+            assert!(rt.sessions.contains_key(id));
+            assert!(
+                seen.insert(id.as_str()),
+                "duplicate tracked session id: {id}"
+            );
+        }
+        for id in rt.sessions.keys() {
+            assert!(seen.contains(id.as_str()));
+        }
+    }
+
+    #[test]
+    fn full_power_exit_restores_context_suppression_for_promoted_session() {
+        let config = CoreConfig::default();
+        assert!(config.suppress_optional_contexts);
+        let mut rt = Runtime::new(config);
+        let facts = sample_facts();
+        let _ = rt.prepare(
+            "s-fp",
+            SessionAnchorState::default(),
+            Some(&MessageView {
+                source_kind: Some("user".into()),
+                text: "你好！".into(),
+            }),
+            &facts,
+        );
+        let outcome = rt.on_event("s-fp", &SessionEventKind::TurnEnd);
+        assert!(outcome.directive.release_restriction);
+
+        let enter = rt.set_full_power("s-fp", true);
+        assert_eq!(enter.full_power, Some(true));
+        assert_eq!(enter.suppress_contexts, Some(false));
+        assert!(rt.is_full_power("s-fp"));
+
+        let leave = rt.set_full_power("s-fp", false);
+        assert_eq!(leave.full_power, Some(false));
+        assert_eq!(leave.suppress_contexts, Some(true));
+        assert_eq!(leave.effective_mode, Some(AnchorMode::GeneralWeak));
+        assert!(!rt.is_full_power("s-fp"));
+
+        // Repeating false is a no-op: suppression was already restored on exit.
+        assert_eq!(
+            rt.set_full_power("s-fp", false),
+            super::Directive::default()
+        );
+    }
+
+    #[test]
+    fn tracked_sessions_are_bounded_and_evict_oldest_fifo() {
+        let mut rt = Runtime::new(CoreConfig::default());
+        let facts = sample_facts();
+        let claimed = MessageView {
+            source_kind: Some("user".into()),
+            text: "修复报错".into(),
+        };
+
+        for index in 0..600 {
+            let session_id = format!("s-{index}");
+            let directive = rt.prepare(
+                &session_id,
+                SessionAnchorState::default(),
+                Some(&claimed),
+                &facts,
+            );
+            assert!(directive.effective_mode.is_some());
+            assert!(rt.sessions.len() <= super::MAX_TRACKED_SESSIONS);
+        }
+        assert_eq!(rt.sessions.len(), super::MAX_TRACKED_SESSIONS);
+        assert_eq!(rt.session_order.len(), super::MAX_TRACKED_SESSIONS);
+        assert!(!rt.sessions.contains_key("s-0"));
+        assert!(!rt.sessions.contains_key("s-87"));
+        assert!(rt.sessions.contains_key("s-88"));
+        assert!(rt.sessions.contains_key("s-599"));
+        assert_eq!(rt.session_order.front().map(String::as_str), Some("s-88"));
+        assert_eq!(rt.session_order.back().map(String::as_str), Some("s-599"));
+        assert_tracking_consistent(&rt);
+
+        let _ = rt.dispose_session("s-200");
+        assert_eq!(rt.sessions.len(), super::MAX_TRACKED_SESSIONS - 1);
+        assert_eq!(rt.session_order.len(), super::MAX_TRACKED_SESSIONS - 1);
+        assert!(!rt.session_order.iter().any(|id| id == "s-200"));
+        assert_tracking_consistent(&rt);
+
+        let _ = rt.dispose_session("s-88");
+        assert_eq!(rt.sessions.len(), super::MAX_TRACKED_SESSIONS - 2);
+        assert_eq!(rt.session_order.len(), super::MAX_TRACKED_SESSIONS - 2);
+        assert_tracking_consistent(&rt);
+
+        for index in 600..603 {
+            let session_id = format!("s-{index}");
+            let _ = rt.prepare(
+                &session_id,
+                SessionAnchorState::default(),
+                Some(&claimed),
+                &facts,
+            );
+            assert!(rt.sessions.len() <= super::MAX_TRACKED_SESSIONS);
+        }
+        assert_eq!(rt.sessions.len(), super::MAX_TRACKED_SESSIONS);
+        assert_eq!(rt.session_order.len(), super::MAX_TRACKED_SESSIONS);
+        assert!(!rt.sessions.contains_key("s-89"));
+        assert!(rt.sessions.contains_key("s-90"));
+        assert!(rt.sessions.contains_key("s-602"));
+        assert_eq!(rt.session_order.front().map(String::as_str), Some("s-90"));
+        assert_eq!(rt.session_order.back().map(String::as_str), Some("s-602"));
+        assert_tracking_consistent(&rt);
+
+        // Idempotent prepare of the newest session must not duplicate queue entries.
+        let duplicate = rt.prepare(
+            "s-602",
+            SessionAnchorState::default(),
+            Some(&claimed),
+            &facts,
+        );
+        assert_eq!(duplicate, super::Directive::default());
+        assert_eq!(rt.session_order.len(), super::MAX_TRACKED_SESSIONS);
+        assert_eq!(rt.session_order.back().map(String::as_str), Some("s-602"));
+        assert_tracking_consistent(&rt);
+
+        rt.clear();
+        assert!(rt.sessions.is_empty());
+        assert!(rt.session_order.is_empty());
     }
 }
