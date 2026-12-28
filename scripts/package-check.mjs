@@ -57,6 +57,12 @@ if (!/^\s*-\s*anchored\s*$/m.test(patchYaml)) {
   console.error('package:check failed: cordis.patch.yml must scope anchored-tool-bootstrap targetPresets to anchored')
   process.exit(1)
 }
+for (const removedPkg of ['@deepseek-ai/dsh-workflow-ptc', '@deepseek-ai/dsh-tool-workflow', 'workflowEngine']) {
+  if (patchYaml.includes(removedPkg)) {
+    console.error(`package:check failed: cordis.patch.yml must not reference removed DSH 0.4 entry "${removedPkg}"`)
+    process.exit(1)
+  }
+}
 
 const result = spawnSync('pnpm pack --dry-run', {
   cwd: root,
