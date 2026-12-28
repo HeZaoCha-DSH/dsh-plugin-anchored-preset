@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.3 (2026-12-29)
+
+### Fixed
+- **DSH `0.4.x` Preset Boot Fix (`workflow-ptc` / `tool-workflow never started`)**: Removed the legacy `delegation` `cordis:group` (`isolate.workflowEngine`), `@deepseek-ai/dsh-workflow-ptc`, and `@deepseek-ai/dsh-tool-workflow` entries from `cordis.patch.yml` (both packages were removed from `@deepseek-ai/dsh-base@0.4.0-rc.1`), mounting `tool-subagent-control`, `tool-subagent`, and `tool-subagent-fork` directly under `preset-anchored.config.plugins` to match `@deepseek-ai/dsh-web-app@0.4.0-rc.1`'s `presets/standard.patch.yml` while remaining compatible with DSH `0.3.x`.
+- **Exact npm SemVer Prerelease Range & Contract Guard**: Updated `engines.dsh` to `>=0.3.0-rc.2 <0.4 || >=0.4.0-rc.1 <0.5`, normalized `repository.url` to `git+https://...`, and added regression checks in `scripts/package-check.mjs` and `test/shell/plugin.test.ts`.
+
 ## 0.5.2 (2026-12-28)
 
 ### Fixed

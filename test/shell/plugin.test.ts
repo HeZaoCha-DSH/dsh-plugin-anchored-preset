@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import { describe, expect, it } from 'vitest'
 import { Config, apply, applyWithRuntime } from '../../src/index.js'
@@ -604,5 +606,16 @@ describe('anchored-preset TS shell', () => {
     expect(host.activeRestrictions.get('s-dsh-04')).toEqual(['pwsh', 'read', 'edit'])
     host.disposeAgent(agent)
     host.disposePlugin()
+  })
+
+  it('excludes removed DSH 0.4 workflow-ptc / tool-workflow packages from cordis.patch.yml while keeping subagent tools', () => {
+    const patchPath = fileURLToPath(new URL('../../cordis.patch.yml', import.meta.url))
+    const patchYaml = readFileSync(patchPath, 'utf8')
+    expect(patchYaml).not.toContain('@deepseek-ai/dsh-workflow-ptc')
+    expect(patchYaml).not.toContain('@deepseek-ai/dsh-tool-workflow')
+    expect(patchYaml).not.toContain('workflowEngine')
+    expect(patchYaml).toContain("id: tool-subagent-control")
+    expect(patchYaml).toContain("id: tool-subagent")
+    expect(patchYaml).toContain("id: tool-subagent-fork")
   })
 })
