@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.2 (2026-12-28)
+
+### Fixed
+- **DSH `0.4.x` Compatibility (`SECTION_ORDERS` Removal Guard)**: Filtered non-finite/`undefined` results from `ctx.systemPrompt.getSectionOrder(...)` (since `@deepseek-ai/dsh-system-prompt@0.4.0-rc.1` removed `STRUCTURED_OUTPUT`, which previously JSON-serialized as `null` and failed Rust `CoreConfig::from_json` validation) and guarded `DEPLOYMENT_PERSONA_PREFIX` with a `0` fallback. Widened `engines.dsh` to `>=0.3.0-rc.2 <0.5`.
+
 ## 0.5.1 (2026-12-25)
 
 ### Fixed

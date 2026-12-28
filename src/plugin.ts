@@ -227,10 +227,15 @@ export async function applyWithRuntime(
   config: Config,
   options: ApplyOptions = {},
 ): Promise<void> {
+  // DSH 0.4 removed `STRUCTURED_OUTPUT` from `SECTION_ORDERS`; filter non-finite/undefined orders
+  // so Rust `CoreConfig::from_json` never receives `null` inside `Vec<f64>`.
   const preservedOrders = (
     ['PLAN_POLICY', 'TEAM_POLICY', 'PTC_ONLY', 'STRUCTURED_OUTPUT'] as const
-  ).map((sectionName) => ctx.systemPrompt.getSectionOrder(sectionName))
-  const personaOrder = ctx.systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_PREFIX')
+  )
+    .map((sectionName) => ctx.systemPrompt.getSectionOrder(sectionName))
+    .filter((order): order is number => typeof order === 'number' && Number.isFinite(order))
+  const rawPersonaOrder = ctx.systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_PREFIX')
+  const personaOrder = typeof rawPersonaOrder === 'number' && Number.isFinite(rawPersonaOrder) ? rawPersonaOrder : 0
 
   const rt =
     options.runtime ?? loadAnchoredRuntime(toCoreConfig(config, preservedOrders), options.nativeOptions)
