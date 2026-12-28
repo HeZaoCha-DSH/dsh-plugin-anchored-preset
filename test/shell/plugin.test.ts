@@ -592,4 +592,17 @@ describe('anchored-preset TS shell', () => {
       delete (globalThis as Record<symbol, unknown>)[fpSymbol]
     }
   })
+
+  it('filters missing/undefined section orders cleanly for DSH 0.4.x compatibility', async () => {
+    const host = createMockHost()
+    const origGetSectionOrder = host.ctx.systemPrompt.getSectionOrder.bind(host.ctx.systemPrompt)
+    host.ctx.systemPrompt.getSectionOrder = ((name: Parameters<typeof origGetSectionOrder>[0]) =>
+      name === 'STRUCTURED_OUTPUT' ? undefined : origGetSectionOrder(name)) as typeof host.ctx.systemPrompt.getSectionOrder
+    await apply(host.ctx, Config())
+    const agent = host.createAgent('s-dsh-04')
+    host.claimMessage(agent, '修复登录接口的 500 报错')
+    expect(host.activeRestrictions.get('s-dsh-04')).toEqual(['pwsh', 'read', 'edit'])
+    host.disposeAgent(agent)
+    host.disposePlugin()
+  })
 })
