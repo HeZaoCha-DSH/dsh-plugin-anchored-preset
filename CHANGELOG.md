@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.4 (2026-12-29)
+
+### Fixed
+- **DSH `0.4.x` Built-in Preset Skills & `progress-updates` Parity**: Configured `skill-filesystem.customSkillDirs` in `cordis.patch.yml` to discover `@deepseek-ai/dsh-agent-preset/skills` (`dsh-doc`, `dsh-upgrade-plugin`) across profile, host Loader, and Electron `app.asar` resolution roots (falling back to `[]` on DSH `0.3.x`), and mounted `@deepseek-ai/dsh-progress-updates` with a safe module-availability `disabled: !!js` guard so `0.4.x` activates cleanly while `0.3.x` reports zero `never started` fibers.
+- **Coding-Score Tie Classification (`classifier.rs`)**: Non-zero coding ties (`spec_score == react_score > 0`, e.g. prompts combining `edit` and `新增`) now classify as `SpecFix` instead of dropping to `GeneralWeak` and losing `edit` / `apply_patch` on Turn-1 Step-1.
+- **Accurate Team Overlay & DSH `0.4.x` Interactive Tool Names (`catalog.rs`)**: Removed `send_message` from `inferred_team` (since `@deepseek-ai/dsh-tool-subagent-control` registers `send_message` in non-team sessions), added `cua_run_code`, `worktree_enter`, `user_terminal_list`, and `user_terminal_read` to `InteractiveOps`, and aligned progress guidance with `dsh-timeline` `todo_write` masking.
+
 ## 0.5.3 (2026-12-29)
 
 ### Fixed
