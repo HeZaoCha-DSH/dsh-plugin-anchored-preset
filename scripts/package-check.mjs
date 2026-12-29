@@ -63,6 +63,12 @@ for (const removedPkg of ['@deepseek-ai/dsh-workflow-ptc', '@deepseek-ai/dsh-too
     process.exit(1)
   }
 }
+for (const requiredParityEntry of ['@deepseek-ai/dsh-progress-updates', 'customSkillDirs', '@deepseek-ai/dsh-agent-preset/package.json']) {
+  if (!patchYaml.includes(requiredParityEntry)) {
+    console.error(`package:check failed: cordis.patch.yml missing DSH 0.4 parity entry "${requiredParityEntry}"`)
+    process.exit(1)
+  }
+}
 
 const result = spawnSync('pnpm pack --dry-run', {
   cwd: root,

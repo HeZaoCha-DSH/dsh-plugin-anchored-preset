@@ -164,11 +164,15 @@ pub fn resolve_bootstrap_catalog(req: &CatalogRequest<'_>) -> CatalogDecision {
                 "terminal_read",
                 "terminal_list",
                 "terminal_close",
+                "user_terminal_list",
+                "user_terminal_read",
                 "cua",
+                "cua_run_code",
                 "computer_use",
                 "enter_worktree",
                 "exit_worktree",
                 "worktree_create",
+                "worktree_enter",
                 "worktree_list",
                 "worktree_status",
                 "worktree_doctor",
@@ -202,9 +206,11 @@ pub fn resolve_bootstrap_catalog(req: &CatalogRequest<'_>) -> CatalogDecision {
             "terminal_open",
             "terminal_create",
             "cua",
+            "cua_run_code",
             "computer_use",
             "enter_worktree",
             "worktree_create",
+            "worktree_enter",
         ]),
         _ => None,
     };
@@ -218,9 +224,7 @@ pub fn resolve_bootstrap_catalog(req: &CatalogRequest<'_>) -> CatalogDecision {
         };
     }
 
-    let inferred_team = visible.contains("team_task_list")
-        || visible.contains("team_task_create")
-        || visible.contains("send_message");
+    let inferred_team = visible.contains("team_task_list") || visible.contains("team_task_create");
     let mut selected = Vec::new();
     let mut seen: HashSet<&'static str> = HashSet::new();
     let mut push_if_restrictable = |candidate: &'static str| {
@@ -519,6 +523,30 @@ mod tests {
             );
         }
         assert!(!decision.contains(&"web_search".to_owned()));
+
+        // Standalone `send_message` from `tool-subagent-control` (without `team_task_*`)
+        // must NOT false-trigger team overlay tools on ordinary SpecFix Turn-1 prompts.
+        let non_team_tools: Vec<String> = [
+            "pwsh",
+            "read",
+            "edit",
+            "send_message",
+            "subagent",
+            "wait_agent",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+        let non_team = resolve_bootstrap_catalog(&CatalogRequest {
+            mode: AnchorMode::SpecFix,
+            promoted: false,
+            visible_tools: &non_team_tools,
+            inherited_tools: &non_team_tools,
+            plan_active: false,
+        })
+        .restrict_allow
+        .unwrap();
+        assert_eq!(non_team, vec!["pwsh", "read", "edit"]);
     }
 
     #[test]
