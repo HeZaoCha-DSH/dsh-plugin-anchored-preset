@@ -20,7 +20,10 @@
               prefix: |
                 You are a coding agent powered by the {{model}} model.
                 Delegation policy: Keep the root session focused on architecture, synthesis, and final verification. When 2+ independent read-only investigations, module checks, or reviews exist, spawn parallel subagents with narrow, explicit scopes and deliverables (target 5-15 steps each; never delegate vague or giant whole-project tasks). Match each subagent's model/reasoning depth to task complexity to save tokens.
-                Progress policy: For multi-step tasks, maintain todo_write milestones every 8-10 steps (or at each phase transition) and call update_goal before concluding the active goal round.
+                Progress policy: For multi-step tasks, maintain todo_write / team_task_update / timeline_tasks milestones every 8-10 steps (or at each phase transition) and call update_goal before concluding the active goal round.
+          - id: progress-updates
+            name: '@deepseek-ai/dsh-progress-updates'
+            disabled: !!js "(() => { const p = process.getBuiltinModule('node:path'); const m = process.getBuiltinModule('node:module'); const u = process.getBuiltinModule('node:url'); for (const b of [typeof baseUrl === 'string' ? baseUrl : undefined, typeof ctx === 'object' ? ctx.get?.('loader')?.ctx?.baseUrl : undefined, typeof process.resourcesPath === 'string' ? u.pathToFileURL(p.join(process.resourcesPath, 'app.asar', 'dsh', 'package.json')).href : undefined, process.argv[1] ? u.pathToFileURL(process.argv[1]).href : undefined]) { if (!b) continue; try { m.createRequire(b).resolve('@deepseek-ai/dsh-progress-updates/package.json'); return false; } catch {} } return true; })()"
           - id: agent-instructions
             name: '@deepseek-ai/dsh-agent-instructions'
             config:
@@ -45,6 +48,8 @@
             name: '@deepseek-ai/dsh-tool-schedule'
           - id: skill-filesystem
             name: '@deepseek-ai/dsh-skill-filesystem'
+            config:
+              customSkillDirs: !!js "(() => { const p = process.getBuiltinModule('node:path'); const fs = process.getBuiltinModule('node:fs'); const m = process.getBuiltinModule('node:module'); const u = process.getBuiltinModule('node:url'); for (const b of [typeof baseUrl === 'string' ? baseUrl : undefined, typeof ctx === 'object' ? ctx.get?.('loader')?.ctx?.baseUrl : undefined, typeof process.resourcesPath === 'string' ? u.pathToFileURL(p.join(process.resourcesPath, 'app.asar', 'dsh', 'package.json')).href : undefined, process.argv[1] ? u.pathToFileURL(process.argv[1]).href : undefined]) { if (!b) continue; try { const d = p.join(p.dirname(m.createRequire(b).resolve('@deepseek-ai/dsh-agent-preset/package.json')), 'skills'); if (fs.existsSync(d)) return [d]; } catch {} } return []; })()"
           - id: tool-skill
             name: '@deepseek-ai/dsh-tool-skill'
           - id: command-goal

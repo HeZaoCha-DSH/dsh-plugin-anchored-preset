@@ -618,4 +618,59 @@ describe('anchored-preset TS shell', () => {
     expect(patchYaml).toContain("id: tool-subagent")
     expect(patchYaml).toContain("id: tool-subagent-fork")
   })
+
+  it('evaluates cordis.patch.yml progress-updates and customSkillDirs !!js expressions cleanly across DSH 0.4.x and 0.3.x', async () => {
+    const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = await import('node:fs')
+    const { tmpdir } = await import('node:os')
+    const { join } = await import('node:path')
+    const { pathToFileURL } = await import('node:url')
+
+    const patchPath = fileURLToPath(new URL('../../cordis.patch.yml', import.meta.url))
+    const patchYaml = readFileSync(patchPath, 'utf8')
+    const progressMatch = /id:\s*progress-updates[\s\S]*?disabled:\s*!!js\s+"([^"]+)"/.exec(patchYaml)
+    const skillsMatch = /customSkillDirs:\s*!!js\s+"([^"]+)"/.exec(patchYaml)
+    expect(progressMatch?.[1]).toBeTruthy()
+    expect(skillsMatch?.[1]).toBeTruthy()
+
+    const evalCordisExpr = new Function('ctx', 'expr', 'with (ctx) { return eval(expr) }') as (
+      c: Record<string, unknown>,
+      e: string,
+    ) => unknown
+
+    const tmp04 = mkdtempSync(join(tmpdir(), 'dsh-ap-04-'))
+    const tmp03 = mkdtempSync(join(tmpdir(), 'dsh-ap-03-'))
+    const origArgv1 = process.argv[1]
+    try {
+      const puDir = join(tmp04, 'node_modules', '@deepseek-ai', 'dsh-progress-updates')
+      const apDir = join(tmp04, 'node_modules', '@deepseek-ai', 'dsh-agent-preset')
+      const skillsDir = join(apDir, 'skills')
+      mkdirSync(puDir, { recursive: true })
+      mkdirSync(join(skillsDir, 'dsh-doc'), { recursive: true })
+      writeFileSync(join(puDir, 'package.json'), '{"name":"@deepseek-ai/dsh-progress-updates","version":"0.4.0-rc.1"}')
+      writeFileSync(join(apDir, 'package.json'), '{"name":"@deepseek-ai/dsh-agent-preset","version":"0.4.0-rc.1"}')
+
+      // Profile plugin baseUrl lives in tmp03 (without built-in packages), while host loader baseUrl lives in tmp04.
+      process.argv[1] = join(tmp03, 'entry.js')
+      const ctx04: Record<string, unknown> = {
+        baseUrl: pathToFileURL(join(tmp03, 'cordis.patch.yml')).href,
+        get: (k: string) => (k === 'loader' ? { ctx: { baseUrl: pathToFileURL(join(tmp04, 'cordis.yml')).href } } : undefined),
+      }
+      ctx04.ctx = ctx04
+      expect(evalCordisExpr(ctx04, progressMatch![1]!)).toBe(false)
+      expect(evalCordisExpr(ctx04, skillsMatch![1]!)).toEqual([skillsDir])
+
+      // DSH 0.3.x simulation: neither dsh-progress-updates nor dsh-agent-preset/skills exists.
+      const ctx03: Record<string, unknown> = {
+        baseUrl: pathToFileURL(join(tmp03, 'cordis.patch.yml')).href,
+        get: () => undefined,
+      }
+      ctx03.ctx = ctx03
+      expect(evalCordisExpr(ctx03, progressMatch![1]!)).toBe(true)
+      expect(evalCordisExpr(ctx03, skillsMatch![1]!)).toEqual([])
+    } finally {
+      if (origArgv1 !== undefined) process.argv[1] = origArgv1
+      rmSync(tmp04, { recursive: true, force: true })
+      rmSync(tmp03, { recursive: true, force: true })
+    }
+  })
 })

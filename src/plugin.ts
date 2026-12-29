@@ -66,7 +66,7 @@ const ANCHORED_WORKFLOW_POLICY = [
   'Native tool discipline: Prefer native structured tools (`read`, `glob`, `grep`, `edit`, `write`, `stride_*`) over spawning `pwsh`/`bash` shells just to read files or search text.',
   'Subagent model & prompt contract: NEVER pass `reasoning_effort` to `subagent` unless you also pass explicit `provider` + `model` verified via `list_subagent_models` in the current session; omit overrides to inherit safe defaults. Structure every `subagent` prompt cleanly (`[Objective]`, `[Scoped Files/Context]`, `[Allowed Tools & Constraints]`, `[Expected Output]`, target 5-15 steps).',
   'Delegation & team policy: Keep the root session focused on architecture, synthesis, and final verification. Handle trivial single-file edits directly; whenever 2+ independent read-only investigations, module implementations, test tracks, or reviews exist — or when team mode (`team_task_*`) is enabled — decompose work on the task board (`team_task_create`) and spawn parallel bounded subagents (`subagent`).',
-  'Progress & search hygiene: Maintain `todo_write` / `team_task_update` milestones every 8-10 steps (or at phase transitions) and call `update_goal` before concluding the active goal round. On large repositories, scope `glob` to target subdirectories or use `stride_context_pack` / `stride_outline`.',
+  'Progress & search hygiene: Maintain `todo_write` / `team_task_update` / `timeline_tasks` milestones every 8-10 steps (or at phase transitions) and call `update_goal` before concluding the active goal round. On large repositories, scope `glob` to target subdirectories or use `stride_context_pack` / `stride_outline`.',
 ].join('\n')
 
 const stateSchema = z.object({

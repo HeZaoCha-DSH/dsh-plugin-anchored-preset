@@ -481,7 +481,7 @@ pub fn classify_detailed(text: &str, max_bytes: usize) -> ClassificationReport {
         top_special.0
     } else if react_score > spec_score {
         AnchorMode::ReactBuild
-    } else if spec_score > react_score {
+    } else if spec_score > 0 {
         AnchorMode::SpecFix
     } else {
         AnchorMode::GeneralWeak
@@ -786,5 +786,16 @@ mod tests {
                 ref_score(&low, super::INTERACTIVE_CUES)
             );
         }
+    }
+
+    #[test]
+    fn coding_score_ties_resolve_to_spec_fix_instead_of_general_weak() {
+        let report = super::classify_detailed(
+            "读取 src/sample.ts（使用 edit 工具），并在文件末尾新增 multiply 函数",
+            DEFAULT_MAX_CLASSIFY_BYTES,
+        );
+        assert!(report.spec_score > 0);
+        assert_eq!(report.spec_score, report.react_score);
+        assert_eq!(report.mode, AnchorMode::SpecFix);
     }
 }
